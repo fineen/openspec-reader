@@ -127,6 +127,7 @@ export function MermaidDiagram({
       <div
         className="mermaid-block"
         data-testid="mermaid-diagram"
+        data-mermaid-state="ready"
         dangerouslySetInnerHTML={{ __html: svg }}
       />
     )
@@ -134,13 +135,18 @@ export function MermaidDiagram({
 
   if (error) {
     if (streaming) {
-      return <div className="mermaid-placeholder">Mermaid 图表生成中，内容完整后自动渲染…</div>
+      return (
+        <div className="mermaid-placeholder" data-mermaid-state="pending">
+          Mermaid 图表生成中，内容完整后自动渲染…
+        </div>
+      )
     }
     const firstLine = (error.split('\n')[0] ?? '').slice(0, 160)
     return (
       <div
         className="my-4 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5"
         data-testid="mermaid-error"
+        data-mermaid-state="error"
       >
         <p className="mb-2 flex items-start gap-1.5 text-xs leading-5 font-medium text-amber-800">
           <AlertCircleIcon className="mt-0.5 h-4 w-4 shrink-0" />
@@ -153,5 +159,9 @@ export function MermaidDiagram({
     )
   }
 
-  return <div className="mermaid-placeholder">正在渲染 Mermaid 图表…</div>
+  return (
+    <div className="mermaid-placeholder" data-mermaid-state="pending">
+      正在渲染 Mermaid 图表…
+    </div>
+  )
 }

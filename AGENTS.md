@@ -54,12 +54,13 @@ src/
     └── src/
         ├── App.tsx         # 状态编排与三栏布局
         ├── components/     # 各面板、弹窗、阅读区、导出视图（ExportView.tsx）、Toast、图标
+        ├── lib/autoOpen.ts # 选中 Spec 自动打开目标决策纯函数
         ├── lib/format.ts   # 时间/大小等格式化
         └── assets/logo.svg # 与 build/icon.svg 同步
 tests/
 ├── shared/                 # prompt / providers 单测
 ├── main/                   # 服务与核心逻辑单测（Vitest，node 环境）
-├── renderer/               # 格式化等纯函数单测
+├── renderer/               # 格式化、自动打开决策等纯函数单测
 └── e2e/smoke.mjs           # Playwright Electron 冒烟测试（真实窗口 + 本地 Mock SSE）
 build/                      # 图标源文件与生成产物（icon.svg / icon.png / icon.icns / icon.iconset）
 scripts/generate-icons.mjs  # 图标生成脚本
@@ -101,7 +102,7 @@ type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: ErrorCod
 
 - 主进程通过 `broadcast(channel, payload)` 只向所有未销毁窗口的 `webContents` 发送事件。
 - `window.api.events.onChunk / onDone / onError` 必须返回取消订阅函数；渲染进程在 `useEffect` 清理函数中调用。
-- 事件payload 携带 `requestId`，渲染进程必须按当前活动 `requestId` 过滤过期事件。
+- 事件 payload 携带 `requestId`，`chunk` / `error` 同时携带 `specId`（`done` 通过 `record.specId` 归属）；渲染进程必须按 `requestId` 与 `specId` 精确归属，并过滤过期事件。
 
 ### 参数校验
 
@@ -115,7 +116,7 @@ type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: ErrorCod
    - 原始 Spec 目录是用户资产。主进程与渲染进程都绝不能向其写入、创建、重命名、移动或删除任何文件/目录，也不能调用格式化或回写逻辑。
    - 对 Spec 目录只能做只读扫描与读取；读取必须通过 `specScanner` 的路径校验（拒绝越界路径、非 Markdown 扩展名、符号链接逃逸）。
    - 应用内「删除 Spec」只删除 `userData` 中的配置与（按用户勾选）应用自建的解读记录，绝不操作原目录。
-   - 相关测试：`tests/main/specScanner.test.ts`，以及 E2E 第 9 步对 Spec 目录快照的一致性校验；改动后必须保持通过。
+   - 相关测试：`tests/main/specScanner.test.ts`，以及 E2E 第 10 步对全部 Spec 目录快照的一致性校验；改动后必须保持通过。
 
 2. **所有写操作只发生在 `userData` 下**
    - 应用数据统一位于 `app.getPath('userData')/data/`（测试可通过 `OPENSPEC_READER_USER_DATA` 覆盖）。
@@ -136,10 +137,12 @@ type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: ErrorCod
    - Markdown 渲染不要启用 `rehype-raw`；Mermaid 保持 `securityLevel: 'strict'`，只插入渲染得到的 SVG，不要将模型输出原文直接注入 HTML。
 
 5. **解读生命周期与数据一致性**
-   - 同一时间只允许一个活动的生成请求（`BUSY` 守卫）；生成期间渲染进程禁用「智能解读」按钮并展示「停止生成」。
+   - 每个 Spec 同一时间只允许一个活动的生成请求（按 Spec 的 `BUSY` 守卫）；不同 Spec 可同时生成、互不干扰。生成期间仅该 Spec 禁用「智能解读」按钮并展示「停止生成」；「停止生成」只取消当前选中 Spec 的请求。
+   - 选中 Spec（启动默认选中、点击列表、添加/编辑保存后、删除当前 Spec 后落到下一个）时按「该 Spec 正在生成 → 最新解读 → 第一个 Spec 文件 → 欢迎空状态」自动打开阅读区；快速切换或自动打开加载期间手动操作时以最新操作为准，过期异步结果必须丢弃。
+   - 后台（非当前选中）Spec 生成成功不弹成功 Toast，仅在该 Spec 列表项显示会话内未读圆点，选中后清除；后台生成失败弹带 Spec 标题的错误 Toast、不标未读；未读状态不跨重启持久化。
    - 失败、超时、空响应、手动停止：必须中止请求、不创建记录、不残留 `interpretations/files/<id>.md`。
    - 成功：先写 md 文件，再追加索引，最后推送 `done`；每次成功都生成新记录，**禁止覆盖旧记录**。
-   - 删除解读记录必须同步删除本地 md 文件和索引项；删除 Spec 勾选级联删除时同样清理其全部解读文件与索引项。
+   - 删除解读记录必须同步删除本地 md 文件和索引项；删除 Spec 勾选级联删除时同样清理其全部解读文件与索引项（仅阻止删除自身正在生成的 Spec）。
    - 历史列表按 `createdAt` 倒序；记录中的 `modelName` 与 `createdAt` 必须来自当次生成实际使用的模型与时间。
 
 6. **不要破坏交付与测试基础设施**

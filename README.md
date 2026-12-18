@@ -13,9 +13,9 @@ OpenSpec 生成的 `proposal.md`、`specs/**/spec.md`、`design.md`、`tasks.md`
 ## 功能特性
 
 - **三栏可拖拽布局**：左侧 Spec 列表；中栏上方 Markdown 文件列表、下方解读历史；右侧阅读区。分栏宽度与中栏上下比例可拖拽并持久化。
-- **Spec 管理**：添加、编辑、删除 Spec；支持原生目录选择；中栏按相对路径排序展示全部 `.md` / `.markdown` 文件并支持只读原文预览。
+- **Spec 管理与自动打开**：添加、编辑、删除 Spec；支持原生目录选择；中栏按相对路径排序展示全部 `.md` / `.markdown` 文件并支持只读原文预览。选择 Spec 时自动打开阅读区：正在生成则展示实时内容，其次打开最新一条智能解读，其次打开排序第一个 Spec 文件，均无则显示欢迎空状态。
 - **模型配置管理**：内置 DeepSeek、智谱 GLM、OpenCode Go 与自定义 OpenAI Compatible 四种 Provider 预设；支持新增、编辑、删除、测试连接；API Key 以密码框输入且不回显已存密钥；默认选中第一个配置，切换选择会持久化，选中项被删除时自动回退到第一个可用配置。
-- **流式智能解读**：一键生成解读报告，生成中禁用「智能解读」按钮并提供「停止生成」；失败、超时、空响应或手动停止均**不会**产生记录或残留文件；每次成功生成都是全新记录，不覆盖旧记录。
+- **流式智能解读**：按 Spec 独立生成，单个 Spec 同时仅允许一个生成；不同 Spec 可并行生成、互不干扰。生成中仅该 Spec 禁用「智能解读」并提供「停止生成」，停止只取消当前 Spec；后台 Spec 完成时在列表项显示会话内未读圆点，选中后清除。失败、超时、空响应或手动停止均**不会**产生记录或残留文件；每次成功生成都是全新记录，不覆盖旧记录。
 - **解读历史**：按时间倒序展示，每条记录显示生成时间与模型名称；阅读区顶部高亮**模型名称**与**生成时间**；删除记录时同步清除本地对应的 `.md` 文件。
 - **高质量阅读区**：GFM 表格、任务列表、代码高亮、Mermaid 图表渲染；Mermaid 渲染失败时回退展示源码并提示；流式生成中实时渲染。
 - **导出 PDF**：阅读区可将当前正在查看的 Spec 文档或单条智能解读导出为 PDF（系统保存面板选择位置，含页眉元信息与页码，保留表格、代码高亮与 Mermaid 矢量图）。
@@ -75,14 +75,14 @@ npm run start        # 预览构建产物
 
 ```bash
 npm run typecheck    # 主进程/Node 侧与渲染进程两侧 TypeScript 检查
-npm test             # Vitest 单元与集成测试（11 个测试文件，101 个用例）
+npm test             # Vitest 单元与集成测试（12 个测试文件，107 个用例）
 npm run build        # 构建
-npm run test:e2e     # Playwright Electron 冒烟测试（11 步全流程，约 14 秒）
+npm run test:e2e     # Playwright Electron 冒烟测试（含多 Spec 并发生成场景，约 22 秒）
 ```
 
 E2E 冒烟测试会启动真实 Electron 窗口，并内置了一个本地 Mock OpenAI 兼容 SSE 服务与临时 `userData` 目录，无需真实 API Key。测试脚本覆盖：
 
-1. 添加 Spec 并校验文件列表排序与过滤
+1. 添加 Spec 并校验文件列表排序与过滤，以及自动打开首个 Spec 文件
 2. 预览嵌套目录（`specs/access-control/spec.md`）的 Markdown 原文
    - 2.1 导出当前 Spec 文档为 PDF（校验 Toast 提示、PDF 文件头 `%PDF-` 与非空大小、按钮恢复可用）
 3. 添加模型配置并测试连接
@@ -91,8 +91,13 @@ E2E 冒烟测试会启动真实 Electron 窗口，并内置了一个本地 Mock 
    - 5.1 导出当前智能解读为 PDF（校验 Toast 提示、PDF 文件头 `%PDF-` 与非空大小、按钮恢复可用）
 6. 停止生成：不产生记录、不残留文件、按钮恢复可点击
 7. 再次生成新解读：不覆盖旧记录
-8. 删除解读记录：索引与本地 `.md` 文件同步清除
-9. 校验原始 Spec 目录完全未被修改、控制台无报错
+8. 删除解读记录：索引与本地 `.md` 文件同步清除并回到欢迎空状态
+9. 多 Spec 场景：
+   - 9.1 无解读且无文件：保持欢迎空状态
+   - 9.2 有文件无解读：自动打开第一个文件；切回有解读的 Spec：自动打开最新解读
+   - 9.3 并发生成：后台 Spec 生成中切到另一个 Spec 仍可独立开始生成；切回生成中的 Spec 自动展示实时内容；停止只影响当前 Spec 且不残留记录/文件
+   - 9.4 后台完成：不弹成功 Toast，Spec 列表项出现未读圆点；选中后清除未读并自动打开最新解读
+10. 校验全部原始 Spec 目录完全未被修改、控制台无报错
 
 测试还会校验空状态与生成中不显示「导出 PDF」按钮；除主窗口外，导出 PDF 使用的隐藏窗口控制台错误同样会被收集并在步骤 9 断言为空。
 
@@ -138,6 +143,7 @@ npm run icons
 ### Spec 管理
 
 - 点击左栏「添加 Spec」，填写标题并选择包含 OpenSpec 文档的目录（或直接粘贴路径）。标题必填；目录必须存在且为目录。
+- 选中 Spec 时阅读区会自动打开内容：若该 Spec 正在生成智能解读则展示实时流式内容；否则若有解读记录则打开最新一条；否则若有 Markdown 文件则打开按相对路径排序的第一个文件；否则显示欢迎空状态。快速切换 Spec，或在自动打开加载期间手动点击其他文件/记录/实时条目时，以最新操作为准。
 - 选中 Spec 后，中栏上方列出目录下递归扫描到的全部 `.md` / `.markdown` 文件（按相对路径排序），点击即可在阅读区只读预览原文。
 - 悬停 Spec 条目可编辑或删除。删除 Spec 时会弹出确认框，默认勾选「同时删除关联的解读记录」：
   - 勾选：同时删除该 Spec 的全部历史解读索引项与本地 `.md` 文件。
@@ -164,10 +170,11 @@ npm run icons
 
 ### 生成与停止解读
 
-- 选中 Spec 与模型后，点击中栏紫色的「智能解读」按钮开始流式生成；生成期间按钮禁用并显示「停止生成」。
-- 生成中的实时内容会置顶显示为「正在生成…」条目，切换查看其他原文或历史解读不会丢失流式状态。
-- 点击「停止生成」会立即中止请求；出错、超时、空响应或手动停止都不会创建记录或残留本地文件，界面恢复可操作。
-- 成功生成后，报告保存为一条全新历史记录（不覆盖旧记录），阅读区顶部高亮展示模型名称与生成时间（本地时间 `YYYY-MM-DD HH:mm:ss`）。
+- 选中 Spec 与模型后，点击中栏紫色的「智能解读」按钮开始流式生成；生成期间仅该 Spec 禁用「智能解读」并显示「停止生成」，其他 Spec 仍可各自开始生成，互不阻塞。
+- 生成中的实时内容会置顶显示为「正在生成…」条目，切换查看其他 Spec、原文或历史解读不会丢失流式状态；切回正在生成的 Spec 时自动展示其实时内容。
+- 点击「停止生成」只会中止当前选中 Spec 的请求；出错、超时、空响应或手动停止都不会创建记录或残留本地文件，界面恢复可操作。
+- 后台（非当前选中）Spec 生成成功时不会弹出成功 Toast，而是在左侧该 Spec 项显示未读圆点；选中该 Spec 后清除未读并自动打开最新解读。后台生成失败时会弹出带 Spec 标题的错误 Toast。未读标记仅保存在本次运行内。
+- 成功生成后，报告保存为一条全新历史记录（不覆盖旧记录），阅读区顶部高亮展示模型名称与生成时间（本地时间 `YYYY-MM-DD HH:mm:ss`）；仅当阅读区仍停留在该 Spec 的实时视图时自动切换到新记录，不打断正在查看的其他内容。
 
 ### 阅读区渲染
 
@@ -267,7 +274,7 @@ openspec_reader/
 │   │       ├── sse.ts            # SSE 流解析
 │   │       ├── llmClient.ts      # OpenAI 兼容流式客户端、测试连接、超时与错误映射
 │   │       ├── modelService.ts   # 模型配置 CRUD、选中项记忆与回退、连接测试
-│   │       ├── interpretationService.ts  # 单活动请求守卫、流式推送、成功落盘
+│   │       ├── interpretationService.ts  # 按 Spec 隔离的并发请求守卫、流式推送、成功落盘
 │   │       ├── pdfExportService.ts       # PDF 导出任务解析、路径校验、原子写入与页眉页脚模板
 │   │       └── errors.ts         # AppErrorException 与错误归一化
 │   ├── preload/index.ts          # contextBridge 暴露类型安全 window.api
@@ -276,6 +283,7 @@ openspec_reader/
 │       └── src/
 │           ├── main.tsx / App.tsx / styles.css
 │           ├── assets/logo.svg
+│           ├── lib/autoOpen.ts         # 选中 Spec 自动打开目标决策
 │           ├── lib/format.ts
 │           └── components/       # TopBar、SpecSidebar、FilesPanel、InterpretationsPanel、
 │                                 # ReaderPane、MarkdownView、MermaidDiagram、ExportView、
@@ -283,7 +291,7 @@ openspec_reader/
 └── tests/
     ├── shared/                   # prompt / providers
     ├── main/                     # store / specScanner / secretStore / sse / llmClient / 服务
-    ├── renderer/                 # format
+    ├── renderer/                 # format、autoOpen 等纯函数
     └── e2e/smoke.mjs             # Playwright Electron 冒烟测试
 ```
 
@@ -322,13 +330,13 @@ export ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-b
 
 ## 验证记录
 
-PDF 导出功能交付实际执行并通过：
+Spec 自动打开与按 Spec 独立生成功能交付实际执行并通过：
 
 - `npm run typecheck`：通过
-- `npm test`：11 个测试文件、101 个用例全部通过（含 `tests/main/pdfExportService.test.ts` 的 15 个用例）
+- `npm test`：12 个测试文件、107 个用例全部通过（含解读服务并发/取消/dispose 用例与 `tests/renderer/autoOpen.test.ts`）
 - `npm run build`：构建成功
-- `npm run test:e2e`：全部步骤通过（真实 Electron 窗口 + 本地 Mock SSE 服务），包含 2.1 导出当前 Spec 文档为 PDF 与 5.1 导出当前智能解读为 PDF，并校验原始 Spec 目录快照未变化、主窗口与隐藏导出窗口控制台无报错
-- `npm run dist:mac`：上一轮交付已验证通过（生成 arm64 与 x64 的 `.dmg` / `.zip` 产物，并校验打包后的 arm64 应用页面渲染与生产 CSP、DMG 可正常挂载）；本次未改动打包配置，未重新执行
+- `npm run test:e2e`：全部步骤（含 9.1～9.4 多 Spec 场景与第 10 步快照校验）通过（真实 Electron 窗口 + 本地 Mock SSE 服务）
+- 上一轮 PDF 导出交付已通过 `npm run dist:mac` 验证打包产物；本次未改动打包配置，未重新执行
 - 未使用真实大模型 API Key 进行联调（E2E 使用本地 Mock 服务），Provider 真实服务连通性请以「测试连接」结果为准
 
 ## 相关文档
@@ -337,4 +345,6 @@ PDF 导出功能交付实际执行并通过：
 - 实施计划：`docs/plans/2026-12-18-openspec-reader.md`
 - PDF 导出设计文档：`docs/plans/2026-12-18-pdf-export-design.md`
 - PDF 导出实施计划：`docs/plans/2026-12-18-pdf-export.md`
+- Spec 自动打开与按 Spec 独立生成设计文档：`docs/plans/2026-12-18-spec-auto-open-per-spec-generation-design.md`
+- Spec 自动打开与按 Spec 独立生成实施计划：`docs/plans/2026-12-18-spec-auto-open-per-spec-generation.md`
 - 协作者与智能体规范：`AGENTS.md`

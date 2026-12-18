@@ -26,6 +26,7 @@ import { SpecFormDialog } from './components/SpecFormDialog'
 import { SpecSidebar } from './components/SpecSidebar'
 import { ToastStack, type ToastItem, type ToastKind } from './components/Toast'
 import { TopBar } from './components/TopBar'
+import { resolveAutoOpenTarget } from './lib/autoOpen'
 import { clamp, formatDateTime } from './lib/format'
 
 interface ActiveGeneration {
@@ -38,6 +39,7 @@ interface ActiveGeneration {
   content: string
   stopping: boolean
   awaitingStart: boolean
+  cancelRequested: boolean
 }
 
 interface EarlyEvents {
@@ -54,10 +56,6 @@ interface LayoutState {
 
 const LAYOUT_STORAGE_KEY = 'openspec-reader.layout.v1'
 const DEFAULT_LAYOUT: LayoutState = { leftWidth: 254, midWidth: 334, midSplit: 42 }
-
-function readGeneration(ref: { current: ActiveGeneration | null }): ActiveGeneration | null {
-  return ref.current
-}
 
 function loadLayout(): LayoutState {
   try {
@@ -95,6 +93,8 @@ export default function App(): React.JSX.Element {
   }, [layout])
 
   const [specs, setSpecs] = useState<Spec[]>([])
+  const specsRef = useRef<Spec[]>(specs)
+  specsRef.current = specs
   const [selectedSpecId, setSelectedSpecId] = useState<string | null>(null)
   const selectedSpecIdRef = useRef<string | null>(null)
   selectedSpecIdRef.current = selectedSpecId
@@ -124,9 +124,9 @@ export default function App(): React.JSX.Element {
   const selectedRecordIdRef = useRef<string | null>(null)
   selectedRecordIdRef.current = selectedRecordId
 
-  const [generation, setGeneration] = useState<ActiveGeneration | null>(null)
-  const generationRef = useRef<ActiveGeneration | null>(null)
-  const activeRequestIdRef = useRef<string | null>(null)
+  const [generations, setGenerations] = useState<Record<string, ActiveGeneration>>({})
+  const generationsRef = useRef<Record<string, ActiveGeneration>>({})
+  const [unreadSpecIds, setUnreadSpecIds] = useState<Set<string>>(() => new Set())
 
   const [specDialog, setSpecDialog] = useState<
     { mode: 'add' } | { mode: 'edit'; spec: Spec } | null
@@ -142,14 +142,12 @@ export default function App(): React.JSX.Element {
   const toastTimersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map())
 
   const loadSeqRef = useRef(0)
-  const fileSeqRef = useRef(0)
-  const recordSeqRef = useRef(0)
+  const viewSeqRef = useRef(0)
   const middleBodyRef = useRef<HTMLDivElement | null>(null)
 
-  const pendingChunkRef = useRef('')
+  const pendingChunksRef = useRef<Map<string, string>>(new Map())
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const earlyEventsRef = useRef<Map<string, EarlyEvents>>(new Map())
-  const cancelRequestedRef = useRef(false)
   const streamHandlersRef = useRef<{
     onChunk: (event: InterpretationChunkEvent) => void
     onDone: (event: InterpretationDoneEvent) => void
@@ -165,9 +163,27 @@ export default function App(): React.JSX.Element {
     setReader(next)
   }, [])
 
-  const applyGeneration = useCallback((next: ActiveGeneration | null): void => {
-    generationRef.current = next
-    setGeneration(next)
+  const applyGenerations = useCallback((next: Record<string, ActiveGeneration>): void => {
+    generationsRef.current = next
+    setGenerations(next)
+  }, [])
+
+  const markSpecUnread = useCallback((specId: string): void => {
+    setUnreadSpecIds((prev) => {
+      if (prev.has(specId)) return prev
+      const next = new Set(prev)
+      next.add(specId)
+      return next
+    })
+  }, [])
+
+  const clearSpecUnread = useCallback((specId: string): void => {
+    setUnreadSpecIds((prev) => {
+      if (!prev.has(specId)) return prev
+      const next = new Set(prev)
+      next.delete(specId)
+      return next
+    })
   }, [])
 
   const dismissToast = useCallback((id: number): void => {
@@ -244,14 +260,23 @@ export default function App(): React.JSX.Element {
 
   const flushChunks = (): void => {
     clearFlushTimer()
-    const delta = pendingChunkRef.current
-    if (!delta) return
-    pendingChunkRef.current = ''
-    const current = generationRef.current
-    if (!current) return
-    const next = { ...current, content: current.content + delta }
-    generationRef.current = next
-    setGeneration(next)
+    const pending = pendingChunksRef.current
+    if (pending.size === 0) return
+    const entries = Array.from(pending.entries())
+    pending.clear()
+    const next = { ...generationsRef.current }
+    let changed = false
+    for (const [requestId, delta] of entries) {
+      if (!delta) continue
+      for (const specId of Object.keys(next)) {
+        if (next[specId].requestId === requestId) {
+          next[specId] = { ...next[specId], content: next[specId].content + delta }
+          changed = true
+          break
+        }
+      }
+    }
+    if (changed) applyGenerations(next)
   }
 
   const scheduleFlush = (): void => {
@@ -263,9 +288,12 @@ export default function App(): React.JSX.Element {
   }
 
   function handleStreamChunk(event: InterpretationChunkEvent): void {
-    if (activeRequestIdRef.current !== null) {
-      if (event.requestId !== activeRequestIdRef.current) return
-      pendingChunkRef.current += event.delta
+    const current = generationsRef.current[event.specId]
+    if (!current) return
+    if (current.requestId !== null) {
+      if (current.requestId !== event.requestId) return
+      const pending = pendingChunksRef.current
+      pending.set(event.requestId, (pending.get(event.requestId) ?? '') + event.delta)
       scheduleFlush()
       return
     }
@@ -275,9 +303,11 @@ export default function App(): React.JSX.Element {
   }
 
   function handleStreamDone(event: InterpretationDoneEvent): void {
-    const current = generationRef.current
-    if (!current || event.requestId !== activeRequestIdRef.current) {
-      if (activeRequestIdRef.current === null) {
+    const specId = event.record.specId
+    const current = generationsRef.current[specId]
+    if (!current) return
+    if (current.requestId !== event.requestId) {
+      if (current.requestId === null) {
         const early = earlyEventsRef.current.get(event.requestId) ?? { content: '' }
         early.done = event
         earlyEventsRef.current.set(event.requestId, early)
@@ -285,17 +315,20 @@ export default function App(): React.JSX.Element {
       return
     }
 
-    clearFlushTimer()
-    pendingChunkRef.current = ''
-    activeRequestIdRef.current = null
-    cancelRequestedRef.current = false
-    applyGeneration(null)
+    pendingChunksRef.current.delete(event.requestId)
+    if (pendingChunksRef.current.size === 0) clearFlushTimer()
+    const nextGenerations = { ...generationsRef.current }
+    delete nextGenerations[specId]
+    applyGenerations(nextGenerations)
 
     const selected = selectedSpecIdRef.current
-    if (event.record.specId === selected) {
-      setRecords((prev) => [event.record, ...prev.filter((item) => item.id !== event.record.id)])
+    if (specId !== selected) {
+      markSpecUnread(specId)
+      return
     }
-    if (readerRef.current.kind === 'live' && current.specId === selected) {
+    setRecords((prev) => [event.record, ...prev.filter((item) => item.id !== event.record.id)])
+    if (readerRef.current.kind === 'live') {
+      viewSeqRef.current += 1
       setSelectedFilePath(null)
       setSelectedRecordId(event.record.id)
       applyReader({
@@ -309,9 +342,11 @@ export default function App(): React.JSX.Element {
   }
 
   function handleStreamError(event: InterpretationErrorEvent): void {
-    const current = generationRef.current
-    if (!current || event.requestId !== activeRequestIdRef.current) {
-      if (activeRequestIdRef.current === null) {
+    const specId = event.specId
+    const current = generationsRef.current[specId]
+    if (!current) return
+    if (current.requestId !== event.requestId) {
+      if (current.requestId === null) {
         const early = earlyEventsRef.current.get(event.requestId) ?? { content: '' }
         early.error = event
         earlyEventsRef.current.set(event.requestId, early)
@@ -319,18 +354,27 @@ export default function App(): React.JSX.Element {
       return
     }
 
-    clearFlushTimer()
-    pendingChunkRef.current = ''
-    activeRequestIdRef.current = null
-    cancelRequestedRef.current = false
-    applyGeneration(null)
-    if (readerRef.current.kind === 'live') {
-      applyReader({ kind: 'empty' })
+    pendingChunksRef.current.delete(event.requestId)
+    if (pendingChunksRef.current.size === 0) clearFlushTimer()
+    const nextGenerations = { ...generationsRef.current }
+    delete nextGenerations[specId]
+    applyGenerations(nextGenerations)
+
+    if (specId === selectedSpecIdRef.current) {
+      if (readerRef.current.kind === 'live') {
+        viewSeqRef.current += 1
+        applyReader({ kind: 'empty' })
+      }
+      if (event.cancelled) {
+        showToast('info', '已停止生成，本次内容未保存')
+      } else {
+        showToast('error', event.message)
+      }
+      return
     }
-    if (event.cancelled) {
-      showToast('info', '已停止生成，本次内容未保存')
-    } else {
-      showToast('error', event.message)
+    if (!event.cancelled) {
+      const title = specsRef.current.find((spec) => spec.id === specId)?.title ?? 'Spec'
+      showToast('error', `「${title}」智能解读生成失败：${event.message}`)
     }
   }
 
@@ -360,14 +404,79 @@ export default function App(): React.JSX.Element {
 
   /* ---------------- Spec 与文件 ---------------- */
 
+  const openFile = useCallback(
+    async (specId: string, file: SpecFile): Promise<void> => {
+      const seq = ++viewSeqRef.current
+      setSelectedFilePath(file.relativePath)
+      setSelectedRecordId(null)
+      applyReader({ kind: 'file', relativePath: file.relativePath, content: '', loading: true })
+      const result = await window.api.specs.readFile(specId, file.relativePath)
+      if (seq !== viewSeqRef.current || selectedSpecIdRef.current !== specId) return
+      if (!result.ok) {
+        showToast('error', result.error.message)
+        setSelectedFilePath(null)
+        applyReader({ kind: 'empty' })
+        return
+      }
+      applyReader({
+        kind: 'file',
+        relativePath: result.data.relativePath,
+        content: result.data.content,
+        loading: false
+      })
+    },
+    [applyReader, showToast]
+  )
+
+  const openRecord = useCallback(
+    async (
+      specId: string,
+      record: InterpretationRecord,
+      fallbackFile?: SpecFile | null
+    ): Promise<void> => {
+      const seq = ++viewSeqRef.current
+      setSelectedFilePath(null)
+      setSelectedRecordId(record.id)
+      applyReader({ kind: 'interpretation', record, content: '', loading: true })
+      const result = await window.api.interpretations.get(record.id)
+      if (seq !== viewSeqRef.current || selectedSpecIdRef.current !== specId) return
+      if (!result.ok) {
+        showToast('error', result.error.message)
+        setSelectedRecordId(null)
+        if (fallbackFile) {
+          await openFile(specId, fallbackFile)
+          return
+        }
+        applyReader({ kind: 'empty' })
+        const listResult = await window.api.interpretations.list(specId)
+        if (
+          listResult.ok &&
+          selectedSpecIdRef.current === specId &&
+          seq === viewSeqRef.current
+        ) {
+          setRecords(listResult.data)
+        }
+        return
+      }
+      applyReader({
+        kind: 'interpretation',
+        record: result.data,
+        content: result.data.content,
+        loading: false
+      })
+    },
+    [applyReader, openFile, showToast]
+  )
+
   const loadSpecContent = useCallback(
     async (specId: string | null): Promise<void> => {
       const seq = ++loadSeqRef.current
-      fileSeqRef.current += 1
-      recordSeqRef.current += 1
+      const viewEpoch = ++viewSeqRef.current
       setSelectedFilePath(null)
       setSelectedRecordId(null)
-      applyReader({ kind: 'empty' })
+      applyReader(
+        specId && generationsRef.current[specId] ? { kind: 'live' } : { kind: 'empty' }
+      )
 
       if (!specId) {
         setFiles([])
@@ -385,25 +494,44 @@ export default function App(): React.JSX.Element {
         window.api.specs.scanFiles(specId),
         window.api.interpretations.list(specId)
       ])
-      if (seq !== loadSeqRef.current) return
+      if (seq !== loadSeqRef.current || selectedSpecIdRef.current !== specId) return
 
+      let nextFiles: SpecFile[] = []
       if (filesResult.ok) {
-        setFiles(filesResult.data)
+        nextFiles = filesResult.data
+        setFiles(nextFiles)
       } else {
         setFiles([])
         setFilesError(filesResult.error.message)
       }
       setFilesLoading(false)
 
+      let nextRecords: InterpretationRecord[] = []
       if (recordsResult.ok) {
-        setRecords(recordsResult.data)
+        nextRecords = recordsResult.data
+        setRecords(nextRecords)
       } else {
         setRecords([])
         showToast('error', recordsResult.error.message)
       }
       setRecordsLoading(false)
+
+      if (viewEpoch !== viewSeqRef.current) return
+
+      const target = resolveAutoOpenTarget({
+        generating: Boolean(generationsRef.current[specId]),
+        records: nextRecords,
+        files: nextFiles
+      })
+      if (target === 'live') {
+        applyReader({ kind: 'live' })
+      } else if (target === 'latest-record') {
+        void openRecord(specId, nextRecords[0], nextFiles[0] ?? null)
+      } else if (target === 'first-file') {
+        void openFile(specId, nextFiles[0])
+      }
     },
-    [applyReader, showToast]
+    [applyReader, openFile, openRecord, showToast]
   )
 
   useEffect(() => {
@@ -445,6 +573,7 @@ export default function App(): React.JSX.Element {
 
   function handleSelectSpec(spec: Spec): void {
     if (spec.id === selectedSpecIdRef.current) return
+    clearSpecUnread(spec.id)
     setSelectedSpecId(spec.id)
     selectedSpecIdRef.current = spec.id
     void loadSpecContent(spec.id)
@@ -465,33 +594,16 @@ export default function App(): React.JSX.Element {
     setFilesLoading(false)
   }
 
-  async function handleSelectFile(file: SpecFile): Promise<void> {
+  function handleSelectFile(file: SpecFile): void {
     const specId = selectedSpecIdRef.current
     if (!specId) return
-    const seq = ++fileSeqRef.current
-    recordSeqRef.current += 1
-    setSelectedFilePath(file.relativePath)
-    setSelectedRecordId(null)
-    applyReader({ kind: 'file', relativePath: file.relativePath, content: '', loading: true })
-    const result = await window.api.specs.readFile(specId, file.relativePath)
-    if (seq !== fileSeqRef.current || selectedSpecIdRef.current !== specId) return
-    if (!result.ok) {
-      showToast('error', result.error.message)
-      setSelectedFilePath(null)
-      applyReader({ kind: 'empty' })
-      return
-    }
-    applyReader({
-      kind: 'file',
-      relativePath: result.data.relativePath,
-      content: result.data.content,
-      loading: false
-    })
+    void openFile(specId, file)
   }
 
   async function handleSpecSaved(saved: Spec, mode: 'add' | 'edit'): Promise<void> {
     setSpecDialog(null)
     await refreshSpecs()
+    clearSpecUnread(saved.id)
     setSelectedSpecId(saved.id)
     selectedSpecIdRef.current = saved.id
     await loadSpecContent(saved.id)
@@ -499,7 +611,7 @@ export default function App(): React.JSX.Element {
   }
 
   function handleRequestDeleteSpec(spec: Spec): void {
-    if (generationRef.current && generationRef.current.specId === spec.id) {
+    if (generationsRef.current[spec.id]) {
       showToast('error', '该 Spec 正在生成智能解读，请先停止生成后再删除')
       return
     }
@@ -521,10 +633,12 @@ export default function App(): React.JSX.Element {
       showToast('error', result.error.message)
       return
     }
+    clearSpecUnread(target.id)
     const remaining = await refreshSpecs()
     if (selectedSpecIdRef.current === target.id) {
       if (remaining && remaining.length > 0) {
         const next = remaining[0]
+        clearSpecUnread(next.id)
         setSelectedSpecId(next.id)
         selectedSpecIdRef.current = next.id
         await loadSpecContent(next.id)
@@ -563,40 +677,19 @@ export default function App(): React.JSX.Element {
 
   /* ---------------- 解读记录与流式生成 ---------------- */
 
-  async function handleSelectLive(): Promise<void> {
-    if (!generationRef.current) return
-    fileSeqRef.current += 1
-    recordSeqRef.current += 1
+  function handleSelectLive(): void {
+    const specId = selectedSpecIdRef.current
+    if (!specId || !generationsRef.current[specId]) return
+    viewSeqRef.current += 1
     setSelectedFilePath(null)
     setSelectedRecordId(null)
     applyReader({ kind: 'live' })
   }
 
   async function handleSelectRecord(record: InterpretationRecord): Promise<void> {
-    fileSeqRef.current += 1
-    const seq = ++recordSeqRef.current
-    setSelectedFilePath(null)
-    setSelectedRecordId(record.id)
-    applyReader({ kind: 'interpretation', record, content: '', loading: true })
-    const result = await window.api.interpretations.get(record.id)
-    if (seq !== recordSeqRef.current) return
-    if (!result.ok) {
-      showToast('error', result.error.message)
-      setSelectedRecordId(null)
-      applyReader({ kind: 'empty' })
-      const specId = selectedSpecIdRef.current
-      if (specId) {
-        const listResult = await window.api.interpretations.list(specId)
-        if (listResult.ok && seq === recordSeqRef.current) setRecords(listResult.data)
-      }
-      return
-    }
-    applyReader({
-      kind: 'interpretation',
-      record: result.data,
-      content: result.data.content,
-      loading: false
-    })
+    const specId = selectedSpecIdRef.current
+    if (!specId) return
+    await openRecord(specId, record)
   }
 
   function handleRequestDeleteRecord(record: InterpretationRecord): void {
@@ -620,7 +713,7 @@ export default function App(): React.JSX.Element {
       (viewing.kind === 'interpretation' && viewing.record.id === target.id) ||
       selectedRecordIdRef.current === target.id
     ) {
-      recordSeqRef.current += 1
+      viewSeqRef.current += 1
       setSelectedRecordId(null)
       applyReader({ kind: 'empty' })
     }
@@ -628,12 +721,13 @@ export default function App(): React.JSX.Element {
   }
 
   async function handleGenerate(): Promise<void> {
-    if (generationRef.current) return
     const specId = selectedSpecIdRef.current
     if (!specId) {
       showToast('info', '请先在左侧选择或添加一个 Spec')
       return
     }
+    const existingGeneration = generationsRef.current[specId]
+    if (existingGeneration) return
     const { models, selectedModelId } = modelStateRef.current
     const model = models.find((item) => item.id === selectedModelId) ?? null
     if (!model) {
@@ -641,11 +735,7 @@ export default function App(): React.JSX.Element {
       return
     }
 
-    cancelRequestedRef.current = false
-    pendingChunkRef.current = ''
-    clearFlushTimer()
-    fileSeqRef.current += 1
-    recordSeqRef.current += 1
+    viewSeqRef.current += 1
     setSelectedFilePath(null)
     setSelectedRecordId(null)
     applyReader({ kind: 'live' })
@@ -659,10 +749,10 @@ export default function App(): React.JSX.Element {
       startedAt: new Date().toISOString(),
       content: '',
       stopping: false,
-      awaitingStart: true
+      awaitingStart: true,
+      cancelRequested: false
     }
-    activeRequestIdRef.current = null
-    applyGeneration(pending)
+    applyGenerations({ ...generationsRef.current, [specId]: pending })
 
     const result = await window.api.interpretations.start({
       specId,
@@ -670,26 +760,29 @@ export default function App(): React.JSX.Element {
     })
 
     if (!result.ok) {
-      cancelRequestedRef.current = false
-      const current = readGeneration(generationRef)
-      if (current && current.awaitingStart) {
-        applyGeneration(null)
-        if (readerRef.current.kind === 'live') applyReader({ kind: 'empty' })
-        showToast('error', result.error.message)
+      const currentEntry = generationsRef.current[specId]
+      if (currentEntry && currentEntry.awaitingStart) {
+        const next = { ...generationsRef.current }
+        delete next[specId]
+        applyGenerations(next)
+        if (selectedSpecIdRef.current === specId && readerRef.current.kind === 'live') {
+          viewSeqRef.current += 1
+          applyReader({ kind: 'empty' })
+        }
       }
+      showToast('error', result.error.message)
       return
     }
 
     const started = result.data
-    const current = readGeneration(generationRef)
-    if (!current || !current.awaitingStart) {
+    const currentEntry = generationsRef.current[specId]
+    if (!currentEntry || !currentEntry.awaitingStart) {
       void window.api.interpretations.cancel(started.requestId)
       return
     }
 
-    activeRequestIdRef.current = started.requestId
     const updated: ActiveGeneration = {
-      ...current,
+      ...currentEntry,
       requestId: started.requestId,
       awaitingStart: false,
       modelName: started.modelName,
@@ -697,19 +790,19 @@ export default function App(): React.JSX.Element {
       provider: started.provider,
       startedAt: started.startedAt
     }
-    generationRef.current = updated
-    setGeneration(updated)
+    applyGenerations({ ...generationsRef.current, [specId]: updated })
 
     const early = earlyEventsRef.current.get(started.requestId)
     earlyEventsRef.current.delete(started.requestId)
     if (early) {
       if (early.content) {
-        const withContent: ActiveGeneration = {
-          ...updated,
-          content: `${updated.content}${early.content}`
+        const latestBefore = generationsRef.current[specId]
+        if (latestBefore && latestBefore.requestId === started.requestId) {
+          applyGenerations({
+            ...generationsRef.current,
+            [specId]: { ...latestBefore, content: `${latestBefore.content}${early.content}` }
+          })
         }
-        generationRef.current = withContent
-        setGeneration(withContent)
       }
       if (early.done) {
         streamHandlersRef.current.onDone(early.done)
@@ -721,26 +814,26 @@ export default function App(): React.JSX.Element {
       }
     }
 
-    if (cancelRequestedRef.current) {
-      cancelRequestedRef.current = false
-      const target = generationRef.current
-      if (target) {
-        const stopping: ActiveGeneration = { ...target, stopping: true }
-        generationRef.current = stopping
-        setGeneration(stopping)
-      }
+    const latest = generationsRef.current[specId]
+    if (latest && latest.requestId === started.requestId && latest.cancelRequested) {
+      applyGenerations({
+        ...generationsRef.current,
+        [specId]: { ...latest, stopping: true }
+      })
       void window.api.interpretations.cancel(started.requestId)
     }
   }
 
   async function handleStopGeneration(): Promise<void> {
-    const current = generationRef.current
+    const specId = selectedSpecIdRef.current
+    if (!specId) return
+    const current = generationsRef.current[specId]
     if (!current) return
-    cancelRequestedRef.current = true
-    if (!current.stopping) {
-      const stopping: ActiveGeneration = { ...current, stopping: true }
-      generationRef.current = stopping
-      setGeneration(stopping)
+    if (!current.stopping || !current.cancelRequested) {
+      applyGenerations({
+        ...generationsRef.current,
+        [specId]: { ...current, stopping: true, cancelRequested: true }
+      })
     }
     if (!current.requestId) return
     const result = await window.api.interpretations.cancel(current.requestId)
@@ -822,12 +915,15 @@ export default function App(): React.JSX.Element {
 
   const selectedSpec = specs.find((spec) => spec.id === selectedSpecId) ?? null
   const selectedModel = modelState.models.find((item) => item.id === modelState.selectedModelId) ?? null
-  const generateDisabledReason = !selectedSpecId
-    ? '请先在左侧选择或添加一个 Spec'
-    : !selectedModel
-      ? '请先点击右上角「模型配置」添加并选择一个大模型'
-      : null
-  const canGenerate = Boolean(selectedSpecId && selectedModel && generation === null)
+  const selectedGeneration = selectedSpecId ? generations[selectedSpecId] ?? null : null
+  const generateDisabledReason = selectedGeneration
+    ? null
+    : !selectedSpecId
+      ? '请先在左侧选择或添加一个 Spec'
+      : !selectedModel
+        ? '请先点击右上角「模型配置」添加并选择一个大模型'
+        : null
+  const canGenerate = Boolean(selectedSpecId && selectedModel && selectedGeneration === null)
   const liveSelected = reader.kind === 'live'
 
   return (
@@ -844,6 +940,7 @@ export default function App(): React.JSX.Element {
         <SpecSidebar
           specs={specs}
           selectedSpecId={selectedSpecId}
+          unreadSpecIds={unreadSpecIds}
           width={layout.leftWidth}
           onSelect={handleSelectSpec}
           onAdd={() => setSpecDialog({ mode: 'add' })}
@@ -883,7 +980,7 @@ export default function App(): React.JSX.Element {
             selectedSpecId={selectedSpecId}
             records={records}
             loading={recordsLoading}
-            generation={generation}
+            generation={selectedGeneration}
             liveSelected={liveSelected}
             selectedRecordId={selectedRecordId}
             canGenerate={canGenerate}
@@ -904,13 +1001,13 @@ export default function App(): React.JSX.Element {
 
         <ReaderPane
           view={reader}
-          liveContent={generation?.content ?? ''}
+          liveContent={selectedGeneration?.content ?? ''}
           liveMeta={
-            generation
+            selectedGeneration
               ? {
-                  modelName: generation.modelName,
-                  startedAt: generation.startedAt,
-                  stopping: generation.stopping
+                  modelName: selectedGeneration.modelName,
+                  startedAt: selectedGeneration.startedAt,
+                  stopping: selectedGeneration.stopping
                 }
               : null
           }

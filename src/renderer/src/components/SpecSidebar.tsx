@@ -4,6 +4,7 @@ import { FolderIcon, PencilIcon, PlusIcon, TrashIcon } from './icons'
 interface SpecSidebarProps {
   specs: Spec[]
   selectedSpecId: string | null
+  unreadSpecIds: ReadonlySet<string>
   width: number
   onSelect: (spec: Spec) => void
   onAdd: () => void
@@ -14,6 +15,7 @@ interface SpecSidebarProps {
 export function SpecSidebar({
   specs,
   selectedSpecId,
+  unreadSpecIds,
   width,
   onSelect,
   onAdd,
@@ -87,12 +89,22 @@ export function SpecSidebar({
                     }`}
                   >
                     <div className="min-w-0 flex-1">
-                      <div
-                        className={`truncate text-[13px] font-medium ${
-                          active ? 'text-indigo-700' : 'text-slate-700'
-                        }`}
-                      >
-                        {spec.title}
+                      <div className="flex items-center gap-1.5">
+                        <div
+                          className={`min-w-0 truncate text-[13px] font-medium ${
+                            active ? 'text-indigo-700' : 'text-slate-700'
+                          }`}
+                        >
+                          {spec.title}
+                        </div>
+                        {unreadSpecIds.has(spec.id) ? (
+                          <span
+                            data-testid="spec-unread-dot"
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500"
+                            title="有新的智能解读"
+                            aria-label="有新的智能解读"
+                          />
+                        ) : null}
                       </div>
                       <div
                         className="mt-1 truncate font-mono text-[10.5px] text-slate-400"

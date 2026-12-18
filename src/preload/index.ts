@@ -17,6 +17,8 @@ import type {
   PdfExportResult,
   PdfExportTarget,
   PdfExportTask,
+  PromptInput,
+  PromptListResult,
   Spec,
   SpecFile,
   SpecFileContent,
@@ -57,6 +59,12 @@ const api: DesktopApi = {
     remove: (id: string) => invoke<ModelListResult>(IPC.modelsRemove, id),
     setSelected: (id: string | null) => invoke<ModelListResult>(IPC.modelsSetSelected, id),
     test: (input: ModelConfigInput) => invoke<ConnectionTestResult>(IPC.modelsTest, input)
+  },
+  prompts: {
+    list: () => invoke<PromptListResult>(IPC.promptsList),
+    save: (input: PromptInput) => invoke<PromptListResult>(IPC.promptsSave, input),
+    remove: (id: string) => invoke<PromptListResult>(IPC.promptsRemove, id),
+    setSelected: (id: string) => invoke<PromptListResult>(IPC.promptsSetSelected, id)
   },
   interpretations: {
     list: (specId: string) => invoke<InterpretationRecord[]>(IPC.interpretationsList, specId),

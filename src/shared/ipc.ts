@@ -14,6 +14,11 @@ export const IPC = {
   modelsTest: 'models:test',
   modelsSetSelected: 'models:setSelected',
 
+  promptsList: 'prompts:list',
+  promptsSave: 'prompts:save',
+  promptsRemove: 'prompts:remove',
+  promptsSetSelected: 'prompts:setSelected',
+
   interpretationsList: 'interpretations:list',
   interpretationsGet: 'interpretations:get',
   interpretationsDelete: 'interpretations:delete',

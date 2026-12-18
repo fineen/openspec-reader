@@ -14,6 +14,8 @@ import type {
   PdfExportResult,
   PdfExportTarget,
   PdfExportTask,
+  PromptInput,
+  PromptListResult,
   Spec,
   SpecFile,
   SpecFileContent,
@@ -39,6 +41,12 @@ export interface DesktopApi {
     remove(id: string): Promise<IpcResult<ModelListResult>>
     setSelected(id: string | null): Promise<IpcResult<ModelListResult>>
     test(input: ModelConfigInput): Promise<IpcResult<ConnectionTestResult>>
+  }
+  prompts: {
+    list(): Promise<IpcResult<PromptListResult>>
+    save(input: PromptInput): Promise<IpcResult<PromptListResult>>
+    remove(id: string): Promise<IpcResult<PromptListResult>>
+    setSelected(id: string): Promise<IpcResult<PromptListResult>>
   }
   interpretations: {
     list(specId: string): Promise<IpcResult<InterpretationRecord[]>>

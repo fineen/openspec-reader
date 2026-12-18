@@ -8,6 +8,15 @@ export interface ChatMessage {
   content: string
 }
 
+export interface ResolvedPrompt {
+  id: string
+  title: string
+  content: string
+}
+
+export const BUILT_IN_PROMPT_ID = 'builtin'
+export const BUILT_IN_PROMPT_TITLE = '内置默认提示词'
+
 export const SYSTEM_PROMPT = `你是一位资深软件架构师，也是一名擅长把技术规范讲成“人话”的解读专家。
 用户会提供某个 OpenSpec 变更目录下的全部 Markdown 文档（可能包含 proposal.md、specs/**/spec.md、design.md、tasks.md 等）。这些文档原本是写给 AI 编码智能体看的“行为契约”，请把它们整合成一份人类一眼就能看懂的**中文智能解读报告**。
 
@@ -71,9 +80,13 @@ export function buildUserPrompt(directory: string, files: PromptFile[]): string 
   ].join('\n')
 }
 
-export function buildChatMessages(directory: string, files: PromptFile[]): ChatMessage[] {
+export function buildChatMessages(
+  directory: string,
+  files: PromptFile[],
+  systemPrompt: string = SYSTEM_PROMPT
+): ChatMessage[] {
   return [
-    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'system', content: systemPrompt },
     { role: 'user', content: buildUserPrompt(directory, files) }
   ]
 }

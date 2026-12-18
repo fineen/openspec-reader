@@ -1034,7 +1034,8 @@ git commit -m "feat: 拆分阅读区支持点击选中并派生中栏高亮"
   assert.equal(await paneSelected(leftPaneSelector), 'true')
   await page.click(`[data-testid="history-item"][data-record-id="${aHistoryIds[0]}"]`)
   await waitPaneRecord(leftPaneSelector)
-  assert.equal(await fileHighlighted('design.md'), true)
+  assert.equal(await fileHighlighted('design.md'), false)
+  assert.deepEqual(await selectedHistoryIds(), [aHistoryIds[0]])
   await page.$eval(leftScrollSelector, (element) => {
     element.scrollTop = 150
   })

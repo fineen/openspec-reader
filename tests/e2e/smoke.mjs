@@ -211,12 +211,16 @@ let page = null
 let success = false
 
 async function stubSaveDialog(filePath) {
-  await electronApp.evaluate(
+  // 仅替换当前 Electron 进程内的 dialog.showSaveDialog，影响本次 E2E 后续导出调用；
+  // 每次导出前都会重新调用本函数指定新的目标路径。
+  const stubbed = await electronApp.evaluate(
     ({ dialog }, targetPath) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: targetPath })
+      return typeof dialog.showSaveDialog === 'function'
     },
     filePath
   )
+  assert.equal(stubbed, true, '替换保存对话框失败')
 }
 
 async function waitForToastIncludes(text, timeoutMs = 20_000) {
@@ -234,6 +238,10 @@ function assertPdfFile(filePath, minBytes) {
   assert.ok(existsSync(filePath), `应生成 PDF 文件：${filePath}`)
   const buffer = readFileSync(filePath)
   assert.equal(buffer.subarray(0, 5).toString(), '%PDF-')
+  assert.ok(
+    buffer.toString('latin1').trimEnd().endsWith('%%EOF'),
+    `PDF 应以 %%EOF 结尾：${filePath}`
+  )
   assert.ok(buffer.length > minBytes, `PDF 大小应大于 ${minBytes} 字节，实际 ${buffer.length}`)
 }
 
@@ -263,14 +271,22 @@ try {
     timeout: 30_000
   })
 
+  const consoleErrors = []
+  const collectPageErrors = (targetPage) => {
+    targetPage.on('console', (message) => {
+      if (message.type() === 'error') consoleErrors.push(message.text())
+    })
+    targetPage.on('pageerror', (error) => consoleErrors.push(`pageerror: ${error.message}`))
+  }
+  // 覆盖主窗口与后续创建的窗口（如导出 PDF 使用的隐藏窗口）
+  electronApp.on('window', (newPage) => {
+    collectPageErrors(newPage)
+  })
+
   page = await electronApp.firstWindow()
   page.setDefaultTimeout(12_000)
   console.log('0. Electron 窗口已就绪')
-  const consoleErrors = []
-  page.on('console', (message) => {
-    if (message.type() === 'error') consoleErrors.push(message.text())
-  })
-  page.on('pageerror', (error) => consoleErrors.push(`pageerror: ${error.message}`))
+  collectPageErrors(page)
 
   await page.waitForSelector('text=OpenSpec智能解读', { timeout: 15_000 })
   assert.equal(await page.$('[data-testid="export-pdf-button"]'), null)
@@ -380,6 +396,7 @@ try {
   await page.waitForSelector('[data-testid="stop-button"]', { timeout: 5000 })
   assert.equal(await page.isDisabled('[data-testid="generate-button"]'), true)
   await page.waitForSelector('[data-testid="live-item"]')
+  assert.equal(await page.$('[data-testid="export-pdf-button"]'), null)
   await page.waitForFunction(
     () => (document.querySelector('[data-testid="live-content"]')?.textContent ?? '').trim().length > 0,
     undefined,

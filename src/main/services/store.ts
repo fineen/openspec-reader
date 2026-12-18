@@ -18,6 +18,7 @@ import { AppErrorException } from './errors'
 
 interface SettingsData {
   selectedModelId: string | null
+  selectedPromptId: string | null
 }
 
 export interface StoreOptions {
@@ -57,11 +58,30 @@ export interface DataStore {
   deleteModel(id: string): boolean
   getSelectedModelId(): string | null
   setSelectedModelId(id: string | null): void
+  listPromptsRaw(): StoredPrompt[]
+  getPromptRaw(id: string): StoredPrompt | undefined
+  createPrompt(input: CreatePromptInput): StoredPrompt
+  updatePrompt(id: string, patch: PromptPatch): StoredPrompt
+  deletePrompt(id: string): boolean
+  getSelectedPromptId(): string | null
+  setSelectedPromptId(id: string | null): void
   listInterpretations(specId?: string): InterpretationRecord[]
   getInterpretation(id: string): InterpretationDetail | null
   saveInterpretation(record: InterpretationRecord, content: string): void
   deleteInterpretation(id: string): boolean
 }
+
+export interface StoredPrompt {
+  id: string
+  title: string
+  content: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type CreatePromptInput = Pick<StoredPrompt, 'title' | 'content'>
+
+export type PromptPatch = Partial<Pick<StoredPrompt, 'title' | 'content'>>
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]+$/
 
@@ -134,6 +154,7 @@ export function createStore(options: StoreOptions): DataStore {
 
   const specsFile = join(dataDir, 'specs.json')
   const modelsFile = join(dataDir, 'models.json')
+  const promptsFile = join(dataDir, 'prompts.json')
   const settingsFile = join(dataDir, 'settings.json')
   const indexFile = join(dataDir, 'interpretations', 'index.json')
   const filesDir = join(dataDir, 'interpretations', 'files')
@@ -153,9 +174,20 @@ export function createStore(options: StoreOptions): DataStore {
     return readJson<ModelConfig[]>(modelsFile, [])
   }
 
+  function readPrompts(): StoredPrompt[] {
+    return readJson<StoredPrompt[]>(promptsFile, [])
+  }
+
   function readSettings(): SettingsData {
     const value = readJson<Partial<SettingsData>>(settingsFile, {})
-    return { selectedModelId: value.selectedModelId ?? null }
+    return {
+      selectedModelId: value.selectedModelId ?? null,
+      selectedPromptId: value.selectedPromptId ?? null
+    }
+  }
+
+  function updateSettings(patch: Partial<SettingsData>): void {
+    writeJsonAtomic(settingsFile, { ...readSettings(), ...patch } satisfies SettingsData)
   }
 
   function readIndex(): InterpretationRecord[] {
@@ -280,7 +312,60 @@ export function createStore(options: StoreOptions): DataStore {
     },
 
     setSelectedModelId(id: string | null): void {
-      writeJsonAtomic(settingsFile, { selectedModelId: id } satisfies SettingsData)
+      updateSettings({ selectedModelId: id })
+    },
+
+    listPromptsRaw(): StoredPrompt[] {
+      return readPrompts()
+    },
+
+    getPromptRaw(id: string): StoredPrompt | undefined {
+      return readPrompts().find((prompt) => prompt.id === id)
+    },
+
+    createPrompt(input: CreatePromptInput): StoredPrompt {
+      const timestamp = now().toISOString()
+      const prompt: StoredPrompt = {
+        id: generateId(),
+        title: input.title,
+        content: input.content,
+        createdAt: timestamp,
+        updatedAt: timestamp
+      }
+      const prompts = readPrompts()
+      prompts.push(prompt)
+      writeJsonAtomic(promptsFile, prompts)
+      return prompt
+    },
+
+    updatePrompt(id: string, patch: PromptPatch): StoredPrompt {
+      const prompts = readPrompts()
+      const index = prompts.findIndex((prompt) => prompt.id === id)
+      if (index < 0) throw new AppErrorException('NOT_FOUND', '未找到要编辑的提示词')
+      const updated: StoredPrompt = {
+        ...prompts[index],
+        ...patch,
+        updatedAt: now().toISOString()
+      }
+      prompts[index] = updated
+      writeJsonAtomic(promptsFile, prompts)
+      return updated
+    },
+
+    deletePrompt(id: string): boolean {
+      const prompts = readPrompts()
+      const remaining = prompts.filter((prompt) => prompt.id !== id)
+      if (remaining.length === prompts.length) return false
+      writeJsonAtomic(promptsFile, remaining)
+      return true
+    },
+
+    getSelectedPromptId(): string | null {
+      return readSettings().selectedPromptId
+    },
+
+    setSelectedPromptId(id: string | null): void {
+      updateSettings({ selectedPromptId: id })
     },
 
     listInterpretations(specId?: string): InterpretationRecord[] {

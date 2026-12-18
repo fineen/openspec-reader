@@ -209,4 +209,44 @@ describe('数据存储', () => {
     store.saveInterpretation(makeRecord({ specId: spec.id }), 'content')
     expect(listTmpFiles(dataDir)).toEqual([])
   })
+
+  it('自定义提示词支持 CRUD 并跨实例持久化', () => {
+    const store = makeStore()
+    const prompt = store.createPrompt({ title: '我的提示词', content: '请输出报告' })
+    expect(prompt).toMatchObject({ id: 'id-1', title: '我的提示词', content: '请输出报告' })
+    expect(store.listPromptsRaw()).toHaveLength(1)
+    expect(store.getPromptRaw(prompt.id)?.title).toBe('我的提示词')
+
+    const updated = store.updatePrompt(prompt.id, { title: '新标题', content: '新内容' })
+    expect(updated.createdAt).toBe(prompt.createdAt)
+    expect(updated.title).toBe('新标题')
+
+    const reloaded = makeStore()
+    expect(reloaded.getPromptRaw(prompt.id)?.content).toBe('新内容')
+    expect(reloaded.deletePrompt(prompt.id)).toBe(true)
+    expect(reloaded.deletePrompt(prompt.id)).toBe(false)
+    expect(makeStore().listPromptsRaw()).toEqual([])
+  })
+
+  it('模型与提示词的选中项写入 settings.json 时互不覆盖', () => {
+    const store = makeStore()
+    const model = store.createModel({
+      name: 'DeepSeek',
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-flash',
+      apiKeyEncrypted: 'plain:abc'
+    })
+    const prompt = store.createPrompt({ title: '我的提示词', content: '内容' })
+    store.setSelectedModelId(model.id)
+    store.setSelectedPromptId(prompt.id)
+    expect(makeStore().getSelectedModelId()).toBe(model.id)
+    expect(makeStore().getSelectedPromptId()).toBe(prompt.id)
+
+    store.setSelectedPromptId(null)
+    expect(makeStore().getSelectedModelId()).toBe(model.id)
+    expect(makeStore().getSelectedPromptId()).toBeNull()
+    store.setSelectedModelId(null)
+    expect(makeStore().getSelectedModelId()).toBeNull()
+  })
 })

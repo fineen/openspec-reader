@@ -67,6 +67,26 @@ export interface ConnectionTestResult {
   reply: string
 }
 
+export interface PromptItem {
+  id: string
+  title: string
+  content: string
+  builtIn: boolean
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface PromptListResult {
+  prompts: PromptItem[]
+  selectedPromptId: string
+}
+
+export interface PromptInput {
+  id?: string
+  title: string
+  content: string
+}
+
 export interface SpecFile {
   relativePath: string
   name: string

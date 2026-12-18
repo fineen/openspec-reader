@@ -10,6 +10,7 @@ export type ReaderView =
 
 export interface ReaderState {
   split: boolean
+  activePane: PaneId
   left: ReaderView
   right: ReaderView
 }
@@ -19,7 +20,7 @@ export function emptyView(): ReaderView {
 }
 
 export function createReaderState(): ReaderState {
-  return { split: false, left: emptyView(), right: emptyView() }
+  return { split: false, activePane: 'left', left: emptyView(), right: emptyView() }
 }
 
 export function canSplitReader(state: ReaderState): boolean {
@@ -28,11 +29,16 @@ export function canSplitReader(state: ReaderState): boolean {
 
 export function splitReader(state: ReaderState): ReaderState {
   if (!canSplitReader(state)) return state
-  return { split: true, left: state.left, right: emptyView() }
+  return { split: true, activePane: 'right', left: state.left, right: emptyView() }
+}
+
+export function selectPane(state: ReaderState, pane: PaneId): ReaderState {
+  if (!state.split || state.activePane === pane) return state
+  return { ...state, activePane: pane }
 }
 
 export function targetPane(state: ReaderState): PaneId {
-  return state.split ? 'right' : 'left'
+  return state.split ? state.activePane : 'left'
 }
 
 export function getPaneView(state: ReaderState, pane: PaneId): ReaderView {
@@ -47,9 +53,9 @@ export function setPaneView(state: ReaderState, pane: PaneId, view: ReaderView):
 export function closePane(state: ReaderState, pane: PaneId): ReaderState {
   if (!state.split) return state
   if (pane === 'right') {
-    return { split: false, left: state.left, right: emptyView() }
+    return { split: false, activePane: 'left', left: state.left, right: emptyView() }
   }
-  return { split: false, left: state.right, right: emptyView() }
+  return { split: false, activePane: 'left', left: state.right, right: emptyView() }
 }
 
 export function findViewPane(state: ReaderState, view: ReaderView): PaneId | null {

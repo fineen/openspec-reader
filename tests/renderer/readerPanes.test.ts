@@ -12,6 +12,7 @@ import {
   getPaneView,
   replaceLiveViewsWithRecord,
   replaceViewEverywhere,
+  selectPane,
   setPaneView,
   splitReader,
   targetPane,
@@ -50,11 +51,15 @@ function liveView(specId = 's1'): ReaderView {
 }
 
 function singleWith(view: ReaderView): ReaderState {
-  return { split: false, left: view, right: emptyView() }
+  return { split: false, activePane: 'left', left: view, right: emptyView() }
 }
 
-function splitWith(left: ReaderView, right: ReaderView): ReaderState {
-  return { split: true, left, right }
+function splitWith(
+  left: ReaderView,
+  right: ReaderView,
+  activePane: 'left' | 'right' = 'right'
+): ReaderState {
+  return { split: true, activePane, left, right }
 }
 
 describe('readerPanes 状态模型', () => {
@@ -70,6 +75,7 @@ describe('readerPanes 状态模型', () => {
     const state = singleWith(fileView())
     const next = splitReader(state)
     expect(next.split).toBe(true)
+    expect(next.activePane).toBe('right')
     expect(next.left).toBe(state.left)
     expect(next.right).toEqual({ kind: 'empty' })
     expect(splitReader(next)).toBe(next)
@@ -100,10 +106,16 @@ describe('readerPanes 状态模型', () => {
     const state = splitWith(viewA, viewB)
 
     const closedRight = closePane(state, 'right')
-    expect(closedRight).toEqual({ split: false, left: viewA, right: { kind: 'empty' } })
+    expect(closedRight).toEqual({
+      split: false,
+      activePane: 'left',
+      left: viewA,
+      right: { kind: 'empty' }
+    })
 
     const closedLeft = closePane(state, 'left')
     expect(closedLeft.split).toBe(false)
+    expect(closedLeft.activePane).toBe('left')
     expect(closedLeft.left).toBe(viewB)
     expect(closedLeft.right).toEqual({ kind: 'empty' })
 
@@ -161,5 +173,44 @@ describe('readerPanes 状态模型', () => {
       expect(replaced.right.content).toBe('report content')
       expect(replaced.right.loading).toBe(false)
     }
+  })
+
+  it('拆分时自动选中右栏，关闭任意栏后重置为左栏', () => {
+    const state = singleWith(fileView())
+    expect(state.activePane).toBe('left')
+    const split = splitReader(state)
+    expect(split.activePane).toBe('right')
+    expect(targetPane(split)).toBe('right')
+    expect(closePane(split, 'right').activePane).toBe('left')
+    expect(closePane(split, 'left').activePane).toBe('left')
+  })
+
+  it('selectPane 仅在拆分时切换选中栏且不改变视图', () => {
+    const left = fileView('s1', 'a.md')
+    const right = recordView('r1', 's1')
+    const split = splitWith(left, right)
+    const leftSelected = selectPane(split, 'left')
+    expect(leftSelected.activePane).toBe('left')
+    expect(leftSelected.left).toBe(left)
+    expect(leftSelected.right).toBe(right)
+    expect(leftSelected.split).toBe(true)
+    expect(targetPane(leftSelected)).toBe('left')
+    expect(selectPane(leftSelected, 'left')).toBe(leftSelected)
+    expect(selectPane(leftSelected, 'right').activePane).toBe('right')
+
+    const single = singleWith(left)
+    expect(selectPane(single, 'right')).toBe(single)
+    expect(selectPane(single, 'left')).toBe(single)
+  })
+
+  it('清理记录、Spec、实时视图后保留当前选中栏', () => {
+    const recordState = splitWith(recordView('r1', 's1'), fileView('s1', 'a.md'), 'left')
+    expect(clearPaneViewsForRecord(recordState, 'r1').activePane).toBe('left')
+
+    const specState = splitWith(fileView('s1', 'a.md'), fileView('s1', 'b.md'), 'right')
+    expect(clearPaneViewsForSpec(specState, 's1').activePane).toBe('right')
+
+    const liveState = splitWith(liveView('s1'), fileView('s1', 'a.md'), 'left')
+    expect(clearLiveViewsForSpec(liveState, 's1').activePane).toBe('left')
   })
 })

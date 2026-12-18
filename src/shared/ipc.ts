@@ -20,6 +20,10 @@ export const IPC = {
   interpretationsStart: 'interpretations:start',
   interpretationsCancel: 'interpretations:cancel',
 
+  pdfExport: 'pdf:export',
+  pdfGetTask: 'pdf:getTask',
+  pdfReady: 'pdf:ready',
+
   evtInterpretationChunk: 'interpretations:chunk',
   evtInterpretationDone: 'interpretations:done',
   evtInterpretationError: 'interpretations:error'

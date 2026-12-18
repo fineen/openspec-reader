@@ -11,6 +11,9 @@ import type {
   InterpretationRecord,
   ModelConfigInput,
   ModelListResult,
+  PdfExportResult,
+  PdfExportTarget,
+  PdfExportTask,
   Spec,
   SpecFile,
   SpecFileContent,
@@ -43,6 +46,11 @@ export interface DesktopApi {
     delete(id: string): Promise<IpcResult<DeleteInterpretationResult>>
     start(input: StartInterpretationInput): Promise<IpcResult<StartInterpretationResult>>
     cancel(requestId: string): Promise<IpcResult<boolean>>
+  }
+  pdf: {
+    export(target: PdfExportTarget): Promise<IpcResult<PdfExportResult>>
+    getTask(token: string): Promise<IpcResult<PdfExportTask>>
+    ready(token: string): Promise<IpcResult<boolean>>
   }
   events: {
     onChunk(listener: (event: InterpretationChunkEvent) => void): () => void

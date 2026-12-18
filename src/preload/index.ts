@@ -14,6 +14,9 @@ import type {
   IpcResult,
   ModelConfigInput,
   ModelListResult,
+  PdfExportResult,
+  PdfExportTarget,
+  PdfExportTask,
   Spec,
   SpecFile,
   SpecFileContent,
@@ -62,6 +65,11 @@ const api: DesktopApi = {
     start: (input: StartInterpretationInput) =>
       invoke<StartInterpretationResult>(IPC.interpretationsStart, input),
     cancel: (requestId: string) => invoke<boolean>(IPC.interpretationsCancel, requestId)
+  },
+  pdf: {
+    export: (target: PdfExportTarget) => invoke<PdfExportResult>(IPC.pdfExport, target),
+    getTask: (token: string) => invoke<PdfExportTask>(IPC.pdfGetTask, token),
+    ready: (token: string) => invoke<boolean>(IPC.pdfReady, token)
   },
   events: {
     onChunk: (listener: (event: InterpretationChunkEvent) => void) =>

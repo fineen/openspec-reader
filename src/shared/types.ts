@@ -113,6 +113,22 @@ export interface StartInterpretationResult {
   startedAt: string
 }
 
+export type PdfExportTarget =
+  | { kind: 'specFile'; specId: string; relativePath: string }
+  | { kind: 'interpretation'; interpretationId: string }
+
+export type PdfExportResult =
+  | { canceled: true }
+  | { canceled: false; filePath: string; fileName: string }
+
+export interface PdfExportTask {
+  kind: 'specFile' | 'interpretation'
+  content: string
+  specTitle: string
+  headerText: string
+  title: string
+}
+
 export interface InterpretationChunkEvent {
   requestId: string
   delta: string
@@ -158,6 +174,9 @@ export type ErrorCode =
   | 'EMPTY_RESPONSE'
   | 'CANCELLED'
   | 'UNKNOWN'
+  | 'EXPORT_BUSY'
+  | 'EXPORT_PATH_FORBIDDEN'
+  | 'EXPORT_FAILED'
 
 export interface AppError {
   code: ErrorCode

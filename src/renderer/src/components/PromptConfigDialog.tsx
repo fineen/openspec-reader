@@ -537,7 +537,7 @@ export function PromptConfigDialog({
                   <textarea
                     id="prompt-content-input"
                     data-testid="prompt-content-input"
-                    className="field-input h-[260px] resize-none overflow-y-auto py-2 text-[13px] leading-6"
+                    className="field-input field-textarea"
                     value={form.content}
                     onChange={(event) => updateForm({ content: event.target.value })}
                     placeholder="输入发送给模型的 system 提示词内容…"

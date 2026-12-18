@@ -149,6 +149,7 @@ const userDataDir = join(tempRoot, 'user-data')
 const specDir = join(tempRoot, 'changes', 'access-control')
 const dataDir = join(userDataDir, 'data')
 const mdFilesDir = join(dataDir, 'interpretations', 'files')
+const exportDir = join(tempRoot, 'exports')
 
 function writeSpecFile(relativePath, content) {
   const full = join(specDir, relativePath)
@@ -206,7 +207,35 @@ async function waitForFilePredicate(file, predicate, timeoutMs = 5000) {
 }
 
 let electronApp = null
+let page = null
 let success = false
+
+async function stubSaveDialog(filePath) {
+  await electronApp.evaluate(
+    ({ dialog }, targetPath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: targetPath })
+    },
+    filePath
+  )
+}
+
+async function waitForToastIncludes(text, timeoutMs = 20_000) {
+  await page.waitForFunction(
+    (target) =>
+      Array.from(document.querySelectorAll('[role="status"]')).some((node) =>
+        node.textContent?.includes(target)
+      ),
+    text,
+    { timeout: timeoutMs }
+  )
+}
+
+function assertPdfFile(filePath, minBytes) {
+  assert.ok(existsSync(filePath), `应生成 PDF 文件：${filePath}`)
+  const buffer = readFileSync(filePath)
+  assert.equal(buffer.subarray(0, 5).toString(), '%PDF-')
+  assert.ok(buffer.length > minBytes, `PDF 大小应大于 ${minBytes} 字节，实际 ${buffer.length}`)
+}
 
 const watchdog = setTimeout(() => {
   console.error('E2E global timeout: test did not finish within 120 seconds')
@@ -220,6 +249,7 @@ process.on('unhandledRejection', (reason) => {
 try {
   mkdirSync(screenshotDir, { recursive: true })
   mkdirSync(userDataDir, { recursive: true })
+  mkdirSync(exportDir, { recursive: true })
 
   electronApp = await electron.launch({
     executablePath: electronPath,
@@ -233,7 +263,7 @@ try {
     timeout: 30_000
   })
 
-  const page = await electronApp.firstWindow()
+  page = await electronApp.firstWindow()
   page.setDefaultTimeout(12_000)
   console.log('0. Electron 窗口已就绪')
   const consoleErrors = []
@@ -243,6 +273,7 @@ try {
   page.on('pageerror', (error) => consoleErrors.push(`pageerror: ${error.message}`))
 
   await page.waitForSelector('text=OpenSpec智能解读', { timeout: 15_000 })
+  assert.equal(await page.$('[data-testid="export-pdf-button"]'), null)
 
   console.log('1. 添加 Spec 并验证文件列表')
   await page.click('[data-testid="add-spec"]')
@@ -271,6 +302,17 @@ try {
   assert.match(fileText ?? '', /Access Control 规范/)
   const readerFilePath = await page.textContent('[data-testid="reader-file-path"]')
   assert.equal(readerFilePath?.trim(), 'specs/access-control/spec.md')
+
+  console.log('2.1 导出当前 Spec 文档为 PDF')
+  const exportedSpecPdf = join(exportDir, 'access-control-spec.pdf')
+  await stubSaveDialog(exportedSpecPdf)
+  await page.click('[data-testid="export-pdf-button"]')
+  await waitForToastIncludes(exportedSpecPdf)
+  assertPdfFile(exportedSpecPdf, 500)
+  await page.waitForFunction(() => {
+    const button = document.querySelector('[data-testid="export-pdf-button"]')
+    return button instanceof HTMLButtonElement && !button.disabled
+  })
 
   console.log('3. 添加模型配置并测试连接')
   await page.click('[data-testid="open-model-config"]')
@@ -393,6 +435,17 @@ try {
   })
   await page.screenshot({ path: join(screenshotDir, 'main.png') })
 
+  console.log('5.1 导出当前智能解读为 PDF')
+  const exportedInterpretationPdf = join(exportDir, 'access-control-interpretation.pdf')
+  await stubSaveDialog(exportedInterpretationPdf)
+  await page.click('[data-testid="export-pdf-button"]')
+  await waitForToastIncludes(exportedInterpretationPdf, 25_000)
+  assertPdfFile(exportedInterpretationPdf, 1000)
+  await page.waitForFunction(() => {
+    const button = document.querySelector('[data-testid="export-pdf-button"]')
+    return button instanceof HTMLButtonElement && !button.disabled
+  })
+
   console.log('6. 停止生成：不产生记录且按钮恢复')
   delayMs = 450
   await page.click('[data-testid="generate-button"]')
@@ -461,6 +514,7 @@ try {
   await page.waitForSelector('text=欢迎使用 OpenSpec智能解读')
 
   console.log('9. 校验原始 Spec 目录未被修改、控制台无报错')
+  assert.equal(await page.$('[data-testid="export-pdf-button"]'), null)
   assert.deepEqual(snapshotSpecDir(), specSnapshotBefore)
   assert.deepEqual(consoleErrors, [])
 

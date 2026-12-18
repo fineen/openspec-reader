@@ -156,13 +156,13 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
 
   const endpoint = normalizeChatEndpoint(config.baseUrl)
   const controller = new AbortController()
-  let abortKind: 'none' | 'cancelled' | 'timeout' = 'none'
+  const abortState: { kind: 'none' | 'cancelled' | 'timeout' } = { kind: 'none' }
   let timer: ReturnType<typeof setTimeout> | undefined
   let receivedFirstEvent = false
 
   const abortWith = (kind: 'cancelled' | 'timeout'): void => {
-    if (abortKind !== 'none') return
-    abortKind = kind
+    if (abortState.kind !== 'none') return
+    abortState.kind = kind
     controller.abort()
   }
   const resetTimer = (ms: number): void => {
@@ -195,7 +195,7 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
   }
 
   try {
-    if (abortKind === 'cancelled') {
+    if (abortState.kind === 'cancelled') {
       throw new AppErrorException('CANCELLED', '已停止生成')
     }
 
@@ -279,10 +279,10 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
 
     return { content: accumulated }
   } catch (error) {
-    if (abortKind === 'cancelled') {
+    if (abortState.kind === 'cancelled') {
       throw new AppErrorException('CANCELLED', '已停止生成')
     }
-    if (abortKind === 'timeout') {
+    if (abortState.kind === 'timeout') {
       if (receivedFirstEvent) {
         throw new AppErrorException(
           'TIMEOUT',

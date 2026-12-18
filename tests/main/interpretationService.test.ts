@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppErrorException } from '@main/services/errors'
 import {
@@ -78,17 +78,21 @@ async function waitFor(check: () => boolean): Promise<void> {
   )
 }
 
-function setupSpec(files: Record<string, string> = {
-  'proposal.md': '# Proposal 内容',
-  'specs/access-control/spec.md': '# 访问控制 内容',
-  'notes.txt': 'ignored'
-}): string {
+function setupSpec(
+  files: Record<string, string> = {
+    'proposal.md': '# Proposal 内容',
+    'specs/access-control/spec.md': '# 访问控制 内容',
+    'notes.txt': 'ignored'
+  },
+  options: { dir?: string; title?: string } = {}
+): string {
+  const dir = options.dir ?? specDir
   for (const [relativePath, content] of Object.entries(files)) {
-    const full = join(specDir, relativePath)
-    mkdirSync(join(full, '..'), { recursive: true })
+    const full = join(dir, relativePath)
+    mkdirSync(dirname(full), { recursive: true })
     writeFileSync(full, content, 'utf8')
   }
-  return store.createSpec({ title: '访问控制改造', directory: specDir }).id
+  return store.createSpec({ title: options.title ?? '访问控制改造', directory: dir }).id
 }
 
 beforeEach(() => {
@@ -136,8 +140,8 @@ describe('智能解读服务', () => {
     await waitFor(() => dones.length === 1)
     expect(errors).toEqual([])
     expect(chunks).toEqual([
-      { requestId: 'gen-1', delta: '## 标题\n' },
-      { requestId: 'gen-1', delta: '正文内容' }
+      { requestId: 'gen-1', specId, delta: '## 标题\n' },
+      { requestId: 'gen-1', specId, delta: '正文内容' }
     ])
 
     expect(captured).toHaveLength(1)
@@ -208,6 +212,7 @@ describe('智能解读服务', () => {
     await waitFor(() => errors.length === 1)
     expect(errors[0]).toMatchObject({
       requestId: 'gen-1',
+      specId,
       code: 'EMPTY_RESPONSE',
       cancelled: false
     })
@@ -245,6 +250,7 @@ describe('智能解读服务', () => {
     await waitFor(() => errors.length === 1)
     expect(errors[0]).toMatchObject({
       requestId: 'gen-1',
+      specId,
       code: 'CANCELLED',
       message: '已停止生成',
       cancelled: true
@@ -273,7 +279,7 @@ describe('智能解读服务', () => {
     expect(service.cancel(started.requestId)).toBe(true)
     queued.forEach((task) => task())
     await waitFor(() => errors.length === 1)
-    expect(errors[0]).toMatchObject({ code: 'CANCELLED', cancelled: true })
+    expect(errors[0]).toMatchObject({ specId, code: 'CANCELLED', cancelled: true })
     expect(streamChat).not.toHaveBeenCalled()
     expect(store.listInterpretations(specId)).toEqual([])
   })
@@ -288,6 +294,7 @@ describe('智能解读服务', () => {
     await waitFor(() => errors.length === 1)
     expect(errors[0]).toMatchObject({
       requestId: 'gen-1',
+      specId,
       code: 'UNAUTHORIZED',
       message: 'API Key 无效或没有访问权限（HTTP 401）',
       cancelled: false
@@ -366,6 +373,182 @@ describe('智能解读服务', () => {
 
     await service.start({ specId, modelConfigId: 'model-1' })
     await waitFor(() => dones.length === 1)
+  })
+
+  it('不同 Spec 可同时生成，事件与落盘互不串扰', async () => {
+    const specA = setupSpec()
+    const secondDir = join(root, 'spec-2')
+    const specB = setupSpec(
+      { 'other.md': '# 另一个 Spec 的内容' },
+      { dir: secondDir, title: '第二个 Spec' }
+    )
+    const pending: Array<{
+      options: StreamChatOptions
+      resolve: (result: StreamChatResult) => void
+    }> = []
+    const service = makeService(
+      (options) =>
+        new Promise<StreamChatResult>((resolve) => {
+          pending.push({ options, resolve })
+        })
+    )
+
+    const startedA = await service.start({ specId: specA, modelConfigId: 'model-1' })
+    const startedB = await service.start({ specId: specB, modelConfigId: 'model-1' })
+    expect(startedA.requestId).not.toBe(startedB.requestId)
+    await waitFor(() => pending.length === 2)
+
+    const entryA = pending.find((item) => item.options.messages[1].content.includes('proposal.md'))
+    const entryB = pending.find((item) => item.options.messages[1].content.includes('other.md'))
+    expect(entryA).toBeDefined()
+    expect(entryB).toBeDefined()
+    entryB?.options.onDelta('B 的解读')
+    entryB?.resolve({ content: 'B 的解读' })
+    entryA?.options.onDelta('A 的解读')
+    entryA?.resolve({ content: 'A 的解读' })
+
+    await waitFor(() => dones.length === 2)
+    expect(errors).toEqual([])
+    expect(chunks).toHaveLength(2)
+    expect(chunks).toEqual(
+      expect.arrayContaining([
+        { requestId: startedA.requestId, specId: specA, delta: 'A 的解读' },
+        { requestId: startedB.requestId, specId: specB, delta: 'B 的解读' }
+      ])
+    )
+    const recordsA = store.listInterpretations(specA)
+    const recordsB = store.listInterpretations(specB)
+    expect(recordsA).toHaveLength(1)
+    expect(recordsB).toHaveLength(1)
+    expect(store.getInterpretation(recordsA[0].id)?.content).toBe('A 的解读')
+    expect(store.getInterpretation(recordsB[0].id)?.content).toBe('B 的解读')
+  })
+
+  it('同一 Spec 生成中再次 start 返回 BUSY，另一 Spec 仍可开始生成', async () => {
+    const specA = setupSpec()
+    const secondDir = join(root, 'spec-2')
+    const specB = setupSpec(
+      { 'other.md': '# 另一个 Spec' },
+      { dir: secondDir, title: '第二个 Spec' }
+    )
+    const releases = new Map<string, (result: StreamChatResult) => void>()
+    const service = makeService(
+      (options) =>
+        new Promise<StreamChatResult>((resolve) => {
+          const key = options.messages[1].content.includes('other.md') ? 'B' : 'A'
+          releases.set(key, resolve)
+        })
+    )
+
+    const startedA = await service.start({ specId: specA, modelConfigId: 'model-1' })
+    await expect(service.start({ specId: specA, modelConfigId: 'model-1' })).rejects.toMatchObject({
+      code: 'BUSY'
+    })
+    const startedB = await service.start({ specId: specB, modelConfigId: 'model-1' })
+    await waitFor(() => releases.size === 2)
+    releases.get('A')?.({ content: 'A 结果' })
+    releases.get('B')?.({ content: 'B 结果' })
+    await waitFor(() => dones.length === 2)
+    expect(dones.map((event) => event.requestId).sort()).toEqual(
+      [startedA.requestId, startedB.requestId].sort()
+    )
+    expect(store.listInterpretations(specA)).toHaveLength(1)
+    expect(store.listInterpretations(specB)).toHaveLength(1)
+  })
+
+  it('cancel 只中止对应 Spec，另一个 Spec 继续完成并落盘', async () => {
+    const specA = setupSpec()
+    const secondDir = join(root, 'spec-2')
+    const specB = setupSpec(
+      { 'other.md': '# 另一个 Spec' },
+      { dir: secondDir, title: '第二个 Spec' }
+    )
+    let releaseB: ((result: StreamChatResult) => void) | undefined
+    let bAborted = false
+    const service = makeService((options) => {
+      if (options.messages[1].content.includes('other.md')) {
+        if (options.signal?.aborted) bAborted = true
+        options.signal?.addEventListener(
+          'abort',
+          () => {
+            bAborted = true
+          },
+          { once: true }
+        )
+        return new Promise<StreamChatResult>((resolve) => {
+          releaseB = resolve
+        })
+      }
+      return new Promise<StreamChatResult>((_resolve, reject) => {
+        if (options.signal?.aborted) {
+          reject(new AppErrorException('CANCELLED', '已停止生成'))
+          return
+        }
+        options.signal?.addEventListener(
+          'abort',
+          () => reject(new AppErrorException('CANCELLED', '已停止生成')),
+          { once: true }
+        )
+      })
+    })
+
+    const startedA = await service.start({ specId: specA, modelConfigId: 'model-1' })
+    const startedB = await service.start({ specId: specB, modelConfigId: 'model-1' })
+    await waitFor(() => releaseB !== undefined && captured.length === 2)
+    expect(service.cancel(startedA.requestId)).toBe(true)
+    await waitFor(() => errors.length === 1)
+    expect(errors[0]).toMatchObject({
+      requestId: startedA.requestId,
+      specId: specA,
+      code: 'CANCELLED',
+      cancelled: true
+    })
+    expect(bAborted).toBe(false)
+    expect(service.cancel(startedA.requestId)).toBe(false)
+    releaseB?.({ content: 'B 完成' })
+    await waitFor(() => dones.length === 1)
+    expect(dones[0].requestId).toBe(startedB.requestId)
+    expect(dones[0].record.specId).toBe(specB)
+    expect(store.listInterpretations(specA)).toEqual([])
+    expect(store.listInterpretations(specB)).toHaveLength(1)
+  })
+
+  it('dispose 同时中止多个 Spec 的进行中请求且均不落盘', async () => {
+    const specA = setupSpec()
+    const secondDir = join(root, 'spec-2')
+    const specB = setupSpec(
+      { 'other.md': '# 另一个 Spec' },
+      { dir: secondDir, title: '第二个 Spec' }
+    )
+    const aborted = new Set<string>()
+    const service = makeService(
+      (options) =>
+        new Promise<StreamChatResult>((_resolve, reject) => {
+          const key = options.messages[1].content.includes('other.md') ? 'B' : 'A'
+          options.signal?.addEventListener(
+            'abort',
+            () => {
+              aborted.add(key)
+              reject(new AppErrorException('CANCELLED', '已停止生成'))
+            },
+            { once: true }
+          )
+        })
+    )
+
+    await service.start({ specId: specA, modelConfigId: 'model-1' })
+    await service.start({ specId: specB, modelConfigId: 'model-1' })
+    await waitFor(() => captured.length === 2)
+    service.dispose()
+    await waitFor(() => aborted.size === 2)
+    await waitFor(() => errors.length === 2)
+    expect(errors.every((event) => event.code === 'CANCELLED' && event.cancelled)).toBe(true)
+    expect(errors.map((event) => event.specId).sort()).toEqual([specA, specB].sort())
+    expect(store.listInterpretations()).toEqual([])
+    expect(readdirSync(dataDir)).not.toContain('interpretations')
+    await expect(service.start({ specId: specA, modelConfigId: 'model-1' })).rejects.toMatchObject({
+      code: 'CANCELLED'
+    })
   })
 
   it('dispose 会中止进行中的请求', async () => {

@@ -40,6 +40,7 @@ export interface InterpretationService {
 
 interface ActiveRequest {
   requestId: string
+  specId: string
   controller: AbortController
 }
 
@@ -55,33 +56,43 @@ export function createInterpretationService(
       setTimeout(task, 0)
     })
 
-  let active: ActiveRequest | null = null
+  const activeBySpec = new Map<string, ActiveRequest>()
   let disposed = false
+
+  function releaseActive(specId: string, requestId: string): void {
+    if (activeBySpec.get(specId)?.requestId === requestId) {
+      activeBySpec.delete(specId)
+    }
+  }
 
   async function start(input: StartInterpretationInput): Promise<StartInterpretationResult> {
     if (disposed) {
       throw new AppErrorException('CANCELLED', '应用正在退出，无法开始生成')
-    }
-    if (active) {
-      throw new AppErrorException('BUSY', '已有解读正在生成，请先停止或等待完成')
     }
 
     const spec = store.getSpec(input.specId)
     if (!spec) {
       throw new AppErrorException('NOT_FOUND', '未找到当前选中的 Spec，请重新选择。')
     }
-    const model = await deps.resolveModel(input.modelConfigId)
+    if (activeBySpec.has(spec.id)) {
+      throw new AppErrorException('BUSY', '该 Spec 已有解读正在生成，请先停止或等待完成')
+    }
 
     const requestId = generateId()
     const controller = new AbortController()
-    active = { requestId, controller }
+    activeBySpec.set(spec.id, { requestId, specId: spec.id, controller })
     const startedAtDate = now()
     const startedMs = startedAtDate.getTime()
 
+    let model: ResolvedModel
     let files: Awaited<ReturnType<typeof scanSpecDirectory>>
     let loadedFiles: PromptFile[]
 
     try {
+      model = await deps.resolveModel(input.modelConfigId)
+      if (controller.signal.aborted) {
+        throw new AppErrorException('CANCELLED', '已停止生成')
+      }
       files = await scanSpecDirectory(spec.directory)
       if (files.length === 0) {
         throw new AppErrorException(
@@ -91,11 +102,14 @@ export function createInterpretationService(
       }
       loadedFiles = []
       for (const file of files) {
+        if (controller.signal.aborted) {
+          throw new AppErrorException('CANCELLED', '已停止生成')
+        }
         const content = await readSpecFile(spec.directory, file.relativePath)
         loadedFiles.push({ relativePath: content.relativePath, content: content.content })
       }
     } catch (error) {
-      if (active?.requestId === requestId) active = null
+      releaseActive(spec.id, requestId)
       throw error
     }
 
@@ -116,7 +130,7 @@ export function createInterpretationService(
           },
           messages,
           signal: controller.signal,
-          onDelta: (delta) => emit.chunk({ requestId, delta }),
+          onDelta: (delta) => emit.chunk({ requestId, specId: spec.id, delta }),
           firstTokenTimeoutMs: deps.firstTokenTimeoutMs,
           idleTimeoutMs: deps.idleTimeoutMs
         })
@@ -144,13 +158,14 @@ export function createInterpretationService(
         }
 
         store.saveInterpretation(record, content)
-        if (active?.requestId === requestId) active = null
+        releaseActive(spec.id, requestId)
         emit.done({ requestId, record, content })
       } catch (error) {
-        if (active?.requestId === requestId) active = null
+        releaseActive(spec.id, requestId)
         const appError = toAppError(error)
         emit.error({
           requestId,
+          specId: spec.id,
           code: appError.code,
           message: appError.message,
           cancelled: appError.code === 'CANCELLED'
@@ -174,17 +189,21 @@ export function createInterpretationService(
   }
 
   function cancel(requestId: string): boolean {
-    if (!active || active.requestId !== requestId) return false
-    active.controller.abort()
-    return true
+    for (const entry of activeBySpec.values()) {
+      if (entry.requestId === requestId) {
+        entry.controller.abort()
+        return true
+      }
+    }
+    return false
   }
 
   function dispose(): void {
     disposed = true
-    if (active) {
-      active.controller.abort()
-      active = null
+    for (const entry of activeBySpec.values()) {
+      entry.controller.abort()
     }
+    activeBySpec.clear()
   }
 
   return { start, cancel, dispose }

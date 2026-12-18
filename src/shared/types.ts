@@ -131,6 +131,7 @@ export interface PdfExportTask {
 
 export interface InterpretationChunkEvent {
   requestId: string
+  specId: string
   delta: string
 }
 
@@ -142,6 +143,7 @@ export interface InterpretationDoneEvent {
 
 export interface InterpretationErrorEvent {
   requestId: string
+  specId: string
   code: ErrorCode
   message: string
   cancelled: boolean

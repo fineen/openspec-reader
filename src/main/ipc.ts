@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import {
   BrowserWindow,
@@ -13,6 +14,9 @@ import type {
   IpcResult,
   ModelConfigInput,
   ModelListResult,
+  PdfExportResult,
+  PdfExportTarget,
+  PdfExportTask,
   Spec,
   SpecFile,
   SpecFileContent,
@@ -25,6 +29,12 @@ import { AppErrorException, toAppError } from './services/errors'
 import { createInterpretationService, type InterpretationService } from './services/interpretationService'
 import { streamChat, testConnection } from './services/llmClient'
 import { createModelService, type ModelService } from './services/modelService'
+import {
+  buildPdfFooterTemplate,
+  buildPdfHeaderTemplate,
+  createPdfExportService,
+  type PdfExportService
+} from './services/pdfExportService'
 import { createSecretStore, type SafeStorageBackend } from './services/secretStore'
 import { assertSpecDirectory, readSpecFile, scanSpecDirectory } from './services/specScanner'
 import { createStore, type DataStore } from './services/store'
@@ -33,6 +43,7 @@ export interface AppServices {
   store: DataStore
   models: ModelService
   interpretations: InterpretationService
+  pdf: PdfExportService
   dispose(): void
 }
 
@@ -41,6 +52,92 @@ function broadcast(channel: string, payload: unknown): void {
     if (!win.isDestroyed()) {
       win.webContents.send(channel, payload)
     }
+  }
+}
+
+interface ActivePdfJob {
+  token: string
+  task: PdfExportTask
+  window: BrowserWindow
+  taskTaken: boolean
+  resolveReady: () => void
+}
+
+let activePdfJob: ActivePdfJob | null = null
+
+function loadExportRoute(win: BrowserWindow, token: string): Promise<void> {
+  const hash = `export?token=${encodeURIComponent(token)}`
+  if (process.env.ELECTRON_RENDERER_URL) {
+    const base = (process.env.ELECTRON_RENDERER_URL.split('#')[0] ?? '').replace(/\/$/, '')
+    return win.loadURL(`${base}#${hash}`)
+  }
+  return win.loadFile(join(__dirname, '../renderer/index.html'), { hash })
+}
+
+async function renderPdfInHiddenWindow(task: PdfExportTask): Promise<Buffer> {
+  const token = randomUUID()
+  let settled = false
+  let resolveReady!: () => void
+  let rejectReady!: (error: Error) => void
+  const readyPromise = new Promise<void>((resolvePromise, rejectPromise) => {
+    resolveReady = resolvePromise
+    rejectReady = rejectPromise
+  })
+  const settleResolve = (): void => {
+    if (settled) return
+    settled = true
+    resolveReady()
+  }
+  const settleReject = (error: Error): void => {
+    if (settled) return
+    settled = true
+    rejectReady(error)
+  }
+
+  const win = new BrowserWindow({
+    show: false,
+    width: 900,
+    height: 1200,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      spellcheck: false
+    }
+  })
+  activePdfJob = { token, task, window: win, taskTaken: false, resolveReady: settleResolve }
+  const timeout = setTimeout(() => settleReject(new Error('导出 PDF 渲染超时')), 15_000)
+
+  try {
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    win.webContents.on('will-navigate', (event, url) => {
+      if (url === win.webContents.getURL()) return
+      event.preventDefault()
+    })
+    win.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
+      settleReject(new Error(`导出页面加载失败（${errorCode} ${errorDescription}）`))
+    })
+    win.webContents.on('render-process-gone', () => {
+      settleReject(new Error('导出页面渲染进程异常退出'))
+    })
+    win.on('closed', () => settleReject(new Error('导出窗口已关闭')))
+
+    await loadExportRoute(win, token)
+    await readyPromise
+    return await win.webContents.printToPDF({
+      pageSize: 'A4',
+      printBackground: true,
+      displayHeaderFooter: true,
+      margins: { top: 0.75, bottom: 0.7, left: 0.6, right: 0.6 },
+      headerTemplate: buildPdfHeaderTemplate(task.headerText),
+      footerTemplate: buildPdfFooterTemplate()
+    })
+  } finally {
+    clearTimeout(timeout)
+    if (activePdfJob?.token === token) activePdfJob = null
+    if (!win.isDestroyed()) win.destroy()
   }
 }
 
@@ -72,10 +169,30 @@ export function createServices(): AppServices {
     }
   })
 
+  const pdf = createPdfExportService({
+    store,
+    readSpecFile,
+    chooseSavePath: async (defaultFileName) => {
+      const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+      const options: Electron.SaveDialogOptions = {
+        title: '导出 PDF',
+        buttonLabel: '导出',
+        defaultPath: join(app.getPath('downloads'), defaultFileName),
+        filters: [{ name: 'PDF 文档', extensions: ['pdf'] }]
+      }
+      const result = parent
+        ? await dialog.showSaveDialog(parent, options)
+        : await dialog.showSaveDialog(options)
+      return result.canceled || !result.filePath ? null : result.filePath
+    },
+    renderPdf: renderPdfInHiddenWindow
+  })
+
   return {
     store,
     models,
     interpretations,
+    pdf,
     dispose: () => interpretations.dispose()
   }
 }
@@ -237,6 +354,60 @@ export function registerIpcHandlers(services: AppServices): void {
   handle(IPC.interpretationsCancel, (_event, rawRequestId): boolean => {
     const requestId = requireString(rawRequestId, 'requestId')
     return interpretations.cancel(requestId)
+  })
+
+  handle(IPC.pdfExport, async (_event, rawTarget): Promise<PdfExportResult> => {
+    const input = requireObject(rawTarget, 'target')
+    const kind = requireString(input.kind, 'kind')
+    let target: PdfExportTarget
+    if (kind === 'specFile') {
+      target = {
+        kind: 'specFile',
+        specId: requireString(input.specId, 'specId'),
+        relativePath: requireString(input.relativePath, 'relativePath')
+      }
+    } else if (kind === 'interpretation') {
+      target = {
+        kind: 'interpretation',
+        interpretationId: requireString(input.interpretationId, 'interpretationId')
+      }
+    } else {
+      throw new AppErrorException('VALIDATION', '不支持的导出类型')
+    }
+    return services.pdf.exportPdf(target)
+  })
+
+  handle(IPC.pdfGetTask, (event, rawToken): PdfExportTask => {
+    const token = requireString(rawToken, 'token')
+    const job = activePdfJob
+    if (
+      !job ||
+      job.token !== token ||
+      job.window.isDestroyed() ||
+      event.sender.id !== job.window.webContents.id
+    ) {
+      throw new AppErrorException('UNAUTHORIZED', '无权访问该导出任务。')
+    }
+    if (job.taskTaken) {
+      throw new AppErrorException('NOT_FOUND', '导出任务已读取。')
+    }
+    job.taskTaken = true
+    return job.task
+  })
+
+  handle(IPC.pdfReady, (event, rawToken): boolean => {
+    const token = requireString(rawToken, 'token')
+    const job = activePdfJob
+    if (
+      !job ||
+      job.token !== token ||
+      job.window.isDestroyed() ||
+      event.sender.id !== job.window.webContents.id
+    ) {
+      throw new AppErrorException('UNAUTHORIZED', '无权访问该导出任务。')
+    }
+    job.resolveReady()
+    return true
   })
 }
 

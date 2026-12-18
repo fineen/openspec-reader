@@ -17,6 +17,8 @@ import type {
   PdfExportResult,
   PdfExportTarget,
   PdfExportTask,
+  PromptInput,
+  PromptListResult,
   Spec,
   SpecFile,
   SpecFileContent,
@@ -29,6 +31,7 @@ import { AppErrorException, toAppError } from './services/errors'
 import { createInterpretationService, type InterpretationService } from './services/interpretationService'
 import { streamChat, testConnection } from './services/llmClient'
 import { createModelService, type ModelService } from './services/modelService'
+import { createPromptService, type PromptService } from './services/promptService'
 import {
   buildPdfFooterTemplate,
   buildPdfHeaderTemplate,
@@ -42,6 +45,7 @@ import { createStore, type DataStore } from './services/store'
 export interface AppServices {
   store: DataStore
   models: ModelService
+  prompts: PromptService
   interpretations: InterpretationService
   pdf: PdfExportService
   dispose(): void
@@ -167,9 +171,12 @@ export function createServices(): AppServices {
     testConnection: (config) => testConnection(config)
   })
 
+  const prompts = createPromptService({ store })
+
   const interpretations = createInterpretationService({
     store,
     resolveModel: (id) => models.resolve(id),
+    resolvePrompt: () => prompts.resolveSelected(),
     streamChat,
     emit: {
       chunk: (event) => broadcast(IPC.evtInterpretationChunk, event),
@@ -200,6 +207,7 @@ export function createServices(): AppServices {
   return {
     store,
     models,
+    prompts,
     interpretations,
     pdf,
     dispose: () => interpretations.dispose()
@@ -323,6 +331,30 @@ export function registerIpcHandlers(services: AppServices): void {
   handle(IPC.modelsTest, async (_event, rawInput) => {
     const input = requireObject(rawInput, 'input') as unknown as ModelConfigInput
     return models.test(input)
+  })
+
+  handle(IPC.promptsList, (): PromptListResult => services.prompts.list())
+
+  handle(IPC.promptsSave, (_event, rawInput): PromptListResult => {
+    const input = requireObject(rawInput, 'input')
+    const payload: PromptInput = {
+      title: requireString(input.title, 'title'),
+      content: requireString(input.content, 'content')
+    }
+    if (input.id !== undefined) {
+      payload.id = requireString(input.id, 'id')
+    }
+    return services.prompts.save(payload)
+  })
+
+  handle(IPC.promptsRemove, (_event, rawId): PromptListResult => {
+    const id = requireString(rawId, 'id')
+    return services.prompts.remove(id)
+  })
+
+  handle(IPC.promptsSetSelected, (_event, rawId): PromptListResult => {
+    const id = requireString(rawId, 'id')
+    return services.prompts.setSelected(id)
   })
 
   handle(IPC.interpretationsList, (_event, rawSpecId) => {

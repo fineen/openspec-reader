@@ -7,3 +7,4 @@ dist/
 *.local
 coverage/
 .vite/
+.worktrees/

@@ -519,7 +519,7 @@ html.export-document-root body {
   background: #ffffff;
 }
 
-.export-page {
+html.export-document-root .export-page {
   min-height: 100vh;
   background: #ffffff;
   color: #0f172a;
@@ -539,6 +539,7 @@ html.export-document-root body {
 
 .export-document .markdown-body h1 {
   font-size: 22px;
+  break-after: avoid;
 }
 
 .export-document .markdown-body h2 {
@@ -574,6 +575,11 @@ html.export-document-root body {
   white-space: normal;
 }
 
+.export-document .markdown-body th,
+.export-document .markdown-body td {
+  overflow-wrap: anywhere;
+}
+
 .export-document .markdown-body tr,
 .export-document .markdown-body blockquote,
 .export-document .markdown-body img {
@@ -583,9 +589,4 @@ html.export-document-root body {
 .export-document .mermaid-block {
   overflow: visible;
   break-inside: avoid;
-}
-
-.export-document .mermaid-block svg {
-  max-width: 100%;
-  height: auto;
 }

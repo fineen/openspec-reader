@@ -5,22 +5,32 @@ import App from './App'
 import { ExportView } from './components/ExportView'
 import './styles.css'
 
-function exportTokenFromHash(): string | null {
+type ExportRoute = { kind: 'export'; token: string } | { kind: 'invalid' }
+
+function parseExportRoute(): ExportRoute | null {
   const hash = window.location.hash
-  if (!hash.startsWith('#export')) return null
+  if (hash !== '#export' && !hash.startsWith('#export?')) return null
   const queryIndex = hash.indexOf('?')
-  if (queryIndex < 0) return null
-  const token = new URLSearchParams(hash.slice(queryIndex + 1)).get('token')
-  return token && token.trim() ? token : null
+  if (queryIndex < 0) return { kind: 'invalid' }
+  const token = new URLSearchParams(hash.slice(queryIndex + 1)).get('token')?.trim()
+  return token ? { kind: 'export', token } : { kind: 'invalid' }
 }
 
-const token = exportTokenFromHash()
+const route = parseExportRoute()
 const container = document.getElementById('root') as HTMLElement
 
-if (token) {
+if (route) {
   document.documentElement.classList.add('export-document-root')
-  // 导出视图不包 StrictMode，避免开发模式重复执行一次性的 getTask 副作用
-  createRoot(container).render(<ExportView token={token} />)
+  if (route.kind === 'export') {
+    // 导出视图不包 StrictMode，避免开发模式重复执行一次性的 getTask 副作用
+    createRoot(container).render(<ExportView token={route.token} />)
+  } else {
+    createRoot(container).render(
+      <div className="export-page p-6 text-sm text-red-600" data-testid="export-error">
+        导出任务参数无效
+      </div>
+    )
+  }
 } else {
   createRoot(container).render(
     <StrictMode>

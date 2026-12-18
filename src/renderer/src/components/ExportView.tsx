@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react'
 import type { PdfExportTask } from '@shared/types'
 import { MarkdownView } from './MarkdownView'
 
+// 需小于主进程隐藏窗口渲染的 15 秒超时，确保超时由主进程统一返回 EXPORT_FAILED
+const MERMAID_WAIT_TIMEOUT_MS = 12_000
+const MERMAID_WAIT_POLL_INTERVAL_MS = 100
+
 export function ExportView({ token }: { token: string }): React.JSX.Element {
   const [task, setTask] = useState<PdfExportTask | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -9,13 +13,18 @@ export function ExportView({ token }: { token: string }): React.JSX.Element {
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const result = await window.api.pdf.getTask(token)
-      if (cancelled) return
-      if (!result.ok) {
-        setError(result.error.message)
-        return
+      try {
+        const result = await window.api.pdf.getTask(token)
+        if (cancelled) return
+        if (!result.ok) {
+          setError(result.error.message)
+          return
+        }
+        setTask(result.data)
+      } catch (err) {
+        if (cancelled) return
+        setError(err instanceof Error ? err.message : '获取导出任务失败')
       }
-      setTask(result.data)
     })()
     return () => {
       cancelled = true
@@ -27,23 +36,39 @@ export function ExportView({ token }: { token: string }): React.JSX.Element {
     let cancelled = false
     const waitForReady = async (): Promise<void> => {
       await document.fonts.ready
+      if (cancelled) return
       await new Promise<void>((resolveFrame) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()))
       )
-      const deadline = Date.now() + 12_000
-      while (document.querySelector('[data-mermaid-state="pending"]')) {
+      if (cancelled) return
+      const deadline = Date.now() + MERMAID_WAIT_TIMEOUT_MS
+      while (
+        !cancelled &&
+        document.querySelector('.export-document [data-mermaid-state="pending"]')
+      ) {
         if (Date.now() > deadline) throw new Error('等待 Mermaid 图表渲染超时')
-        await new Promise((resolveDelay) => setTimeout(resolveDelay, 100))
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, MERMAID_WAIT_POLL_INTERVAL_MS))
       }
+      if (cancelled) return
       await new Promise<void>((resolveFrame) => requestAnimationFrame(() => resolveFrame()))
     }
     void (async () => {
       try {
         await waitForReady()
-        if (cancelled) return
-        await window.api.pdf.ready(token)
       } catch {
         // 超时由主进程统一返回 EXPORT_FAILED
+        return
+      }
+      if (cancelled) return
+      try {
+        const result = await window.api.pdf.ready(token)
+        if (cancelled) return
+        if (!result.ok) {
+          setError(result.error.message)
+        }
+      } catch (err) {
+        if (cancelled) return
+        setError(err instanceof Error ? err.message : '通知导出就绪失败')
       }
     })()
     return () => {
@@ -60,12 +85,16 @@ export function ExportView({ token }: { token: string }): React.JSX.Element {
   }
 
   if (!task) {
-    return <div className="export-page p-6 text-sm text-slate-500">正在准备导出内容…</div>
+    return (
+      <div className="export-page p-6 text-sm text-slate-500" data-testid="export-preparing">
+        正在准备导出内容…
+      </div>
+    )
   }
 
   return (
-    <div className="export-page" data-testid="export-document">
-      <div className="export-document">
+    <div className="export-page">
+      <div className="export-document" data-testid="export-document">
         <MarkdownView content={task.content} />
       </div>
     </div>

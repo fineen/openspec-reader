@@ -742,6 +742,11 @@ try {
   await page.waitForSelector('text=没有找到 Markdown 文件')
   await page.waitForSelector('text=还没有解读记录')
   assert.equal(await page.$('[data-testid="reader-content"]'), null)
+  assert.equal(
+    await page.$('[data-testid="reader-split-button"]'),
+    null,
+    '欢迎空状态不应显示拆分按钮'
+  )
   assert.equal(await page.$('[data-testid="live-item"]'), null)
   assert.equal(await page.$('[data-testid="stop-button"]'), null)
 
@@ -900,6 +905,257 @@ try {
   assert.ok(await page.$('[data-testid="export-pdf-button"]'))
   assert.equal(await page.$('[data-testid="stop-button"]'), null)
   assert.equal(await page.isDisabled('[data-testid="generate-button"]'), false)
+
+  console.log('9.5 阅读区拆分对比：打开路由、独立滚动、关闭与删除清理')
+  const leftPaneSelector = '[data-testid="reader-pane-left"]'
+  const rightPaneSelector = '[data-testid="reader-pane-right"]'
+  assert.equal(await page.$('[data-testid="reader-close-left"]'), null, '单栏不应显示关闭按钮')
+  assert.ok(await page.$('[data-testid="reader-split-button"]'), '单栏展示文档时应显示拆分按钮')
+  const leftCreatedAtBeforeSplit = (
+    await page.textContent(`${leftPaneSelector} [data-testid="reader-created-at"]`)
+  )?.trim()
+  assert.match(leftCreatedAtBeforeSplit ?? '', /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+
+  await page.click('[data-testid="reader-split-button"]')
+  await page.waitForSelector(rightPaneSelector)
+  await page.waitForSelector('[data-testid="reader-right-empty"]')
+  assert.equal(await page.$('[data-testid="reader-split-button"]'), null, '拆分后应隐藏拆分按钮')
+  assert.ok(await page.$('[data-testid="reader-close-left"]'))
+  assert.ok(await page.$('[data-testid="reader-close-right"]'))
+  assert.equal(
+    (await page.textContent(`${leftPaneSelector} [data-testid="reader-created-at"]`))?.trim(),
+    leftCreatedAtBeforeSplit,
+    '拆分后已打开的文档应保留在左栏'
+  )
+  const [paneLeftBox, paneRightBox] = await Promise.all([
+    page.locator(leftPaneSelector).boundingBox(),
+    page.locator(rightPaneSelector).boundingBox()
+  ])
+  assert.ok(paneLeftBox && paneRightBox)
+  assert.ok(
+    Math.abs(paneLeftBox.width - paneRightBox.width) <= 1.5,
+    `拆分后左右栏应各占一半：${paneLeftBox.width} vs ${paneRightBox.width}`
+  )
+
+  await page.click('[data-testid="file-item"][data-relative-path="specs/notify/spec.md"]')
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector(
+          '[data-testid="reader-pane-right"] [data-testid="reader-file-path"]'
+        )
+        ?.textContent?.trim() === 'specs/notify/spec.md'
+  )
+  await page.waitForSelector(`${rightPaneSelector} [data-testid="reader-content"]`)
+  assert.equal(
+    (await page.textContent(`${leftPaneSelector} [data-testid="reader-created-at"]`))?.trim(),
+    leftCreatedAtBeforeSplit,
+    '右栏打开新文件不应影响左栏'
+  )
+  assert.equal(
+    await page.$eval(
+      '[data-testid="file-item"][data-relative-path="specs/notify/spec.md"]',
+      (element) => element.className.includes('bg-indigo-50')
+    ),
+    true,
+    '中栏文件高亮应跟随右栏'
+  )
+
+  await selectSpecByTitle('访问控制改造')
+  await page.waitForFunction(
+    () => {
+      const pane = document.querySelector('[data-testid="reader-pane-right"]')
+      return Boolean(
+        pane &&
+          pane.querySelector('[data-testid="reader-model-name"]') &&
+          pane.querySelector('[data-testid="reader-content"]')
+      )
+    },
+    undefined,
+    { timeout: 15_000 }
+  )
+  assert.equal(
+    (await page.textContent(`${leftPaneSelector} [data-testid="reader-created-at"]`))?.trim(),
+    leftCreatedAtBeforeSplit,
+    '切换 Spec 自动打开应只更新右栏'
+  )
+  assert.equal(
+    await page.$$eval(
+      '[data-testid="history-item"]',
+      (items) => items.filter((item) => item.className.includes('bg-indigo-50')).length
+    ),
+    1,
+    '中栏历史记录高亮应跟随右栏'
+  )
+
+  const leftScrollSelector = `${leftPaneSelector} [data-testid="reader-scroll"]`
+  const rightScrollSelector = `${rightPaneSelector} [data-testid="reader-scroll"]`
+  assert.equal(
+    await page.$eval(
+      rightScrollSelector,
+      (element) => element.scrollHeight > element.clientHeight + 200
+    ),
+    true,
+    '右栏解读内容应超出视口以便验证滚动'
+  )
+  await page.$eval(leftScrollSelector, (element) => {
+    element.scrollTop = 120
+  })
+  const leftScrollTop = await page.$eval(leftScrollSelector, (element) => element.scrollTop)
+  assert.ok(leftScrollTop > 0, '左栏应可独立滚动')
+  await page.$eval(rightScrollSelector, (element) => {
+    element.scrollTop = 180
+  })
+  const rightScrollTop = await page.$eval(rightScrollSelector, (element) => element.scrollTop)
+  assert.ok(rightScrollTop > 0, '右栏应可独立滚动')
+  assert.equal(
+    await page.$eval(leftScrollSelector, (element) => element.scrollTop),
+    leftScrollTop,
+    '右栏滚动不应影响左栏'
+  )
+
+  await page.click('[data-testid="file-item"][data-relative-path="specs/access-control/spec.md"]')
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector(
+          '[data-testid="reader-pane-right"] [data-testid="reader-file-path"]'
+        )
+        ?.textContent?.trim() === 'specs/access-control/spec.md'
+  )
+  await page.waitForFunction(
+    () =>
+      (document.querySelector(
+        '[data-testid="reader-pane-right"] [data-testid="reader-scroll"]'
+      )?.scrollTop ?? -1) === 0
+  )
+  assert.equal(
+    await page.$eval(leftScrollSelector, (element) => element.scrollTop),
+    leftScrollTop,
+    '右栏切换文档后应回到顶部且不改变左栏滚动位置'
+  )
+
+  await page.click('[data-testid="reader-close-right"]')
+  await page.waitForFunction(() => !document.querySelector('[data-testid="reader-pane-right"]'))
+  assert.equal(await page.$('[data-testid="reader-close-left"]'), null)
+  assert.ok(await page.$('[data-testid="reader-split-button"]'))
+  const leftPaneFullBox = await page.locator(leftPaneSelector).boundingBox()
+  assert.ok(
+    leftPaneFullBox && leftPaneFullBox.width > paneLeftBox.width + 100,
+    '关闭右栏后左栏应占满'
+  )
+  assert.equal(
+    (await page.textContent(`${leftPaneSelector} [data-testid="reader-created-at"]`))?.trim(),
+    leftCreatedAtBeforeSplit
+  )
+
+  await page.click('[data-testid="reader-split-button"]')
+  await page.waitForSelector('[data-testid="reader-right-empty"]')
+  assert.equal(
+    (await page.textContent(`${leftPaneSelector} [data-testid="reader-created-at"]`))?.trim(),
+    leftCreatedAtBeforeSplit,
+    '再次拆分应保留当前文档在左栏'
+  )
+  await page.click('[data-testid="file-item"][data-relative-path="design.md"]')
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector(
+          '[data-testid="reader-pane-right"] [data-testid="reader-file-path"]'
+        )
+        ?.textContent?.trim() === 'design.md'
+  )
+  await page.click('[data-testid="reader-close-left"]')
+  await page.waitForFunction(() => !document.querySelector('[data-testid="reader-pane-right"]'))
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector(
+          '[data-testid="reader-pane-left"] [data-testid="reader-file-path"]'
+        )
+        ?.textContent?.trim() === 'design.md'
+  )
+  assert.equal(await page.$('[data-testid="reader-close-left"]'), null)
+  assert.ok(
+    await page.$('[data-testid="reader-split-button"]'),
+    '关闭左栏后右栏应成为唯一栏并显示拆分按钮'
+  )
+
+  await page.click('[data-testid="reader-split-button"]')
+  await page.waitForSelector('[data-testid="reader-right-empty"]')
+  delayMs = 10
+  await clearToasts()
+  const historyCountBeforeSplitGenerate = await page.$$eval(
+    '[data-testid="history-item"]',
+    (items) => items.length
+  )
+  await page.click('[data-testid="generate-button"]')
+  await page.waitForSelector(`${rightPaneSelector} [data-testid="live-content"]`, {
+    timeout: 5000
+  })
+  assert.equal(
+    (await page.textContent(`${leftPaneSelector} [data-testid="reader-file-path"]`))?.trim(),
+    'design.md',
+    '右栏实时生成不应影响左栏'
+  )
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll('[data-testid="history-item"]').length === expected,
+    historyCountBeforeSplitGenerate + 1,
+    { timeout: 20_000 }
+  )
+  await page.waitForFunction(() => !document.querySelector('[data-testid="stop-button"]'))
+  await page.waitForFunction(
+    () => {
+      const pane = document.querySelector('[data-testid="reader-pane-right"]')
+      return Boolean(
+        pane &&
+          pane.querySelector('[data-testid="reader-content"]') &&
+          !pane.querySelector('[data-testid="live-content"]')
+      )
+    },
+    undefined,
+    { timeout: 15_000 }
+  )
+  assert.equal(
+    (await page.textContent(`${leftPaneSelector} [data-testid="reader-file-path"]`))?.trim(),
+    'design.md'
+  )
+
+  const newestRecordId = await page.getAttribute('[data-testid="history-item"]', 'data-record-id')
+  assert.ok(newestRecordId)
+  const newestHistoryItem = page.locator(
+    `[data-testid="history-item"][data-record-id="${newestRecordId}"]`
+  )
+  await newestHistoryItem.hover()
+  await newestHistoryItem.locator('[data-testid="delete-record-button"]').click()
+  await page.waitForFunction(() =>
+    document.querySelector('[role="dialog"]')?.textContent?.includes('删除解读记录')
+  )
+  await page.locator('[role="dialog"]').getByRole('button', { name: '删除', exact: true }).click()
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll('[data-testid="history-item"]').length === expected,
+    historyCountBeforeSplitGenerate
+  )
+  await page.waitForSelector('[data-testid="reader-right-empty"]')
+  assert.equal(
+    (await page.textContent(`${leftPaneSelector} [data-testid="reader-file-path"]`))?.trim(),
+    'design.md',
+    '删除右栏正在查看的记录只应清空右栏'
+  )
+  assert.ok(await page.$('[data-testid="reader-close-left"]'), '清理单侧后仍应保留拆分结构')
+
+  const specAItem = page.locator('[data-testid="spec-item"]', { hasText: '访问控制改造' })
+  await specAItem.hover()
+  await specAItem.locator('[data-testid="delete-spec"]').click()
+  await page.waitForFunction(() =>
+    document.querySelector('[role="dialog"]')?.textContent?.includes('删除 Spec')
+  )
+  await page.locator('[role="dialog"]').getByRole('button', { name: '删除', exact: true }).click()
+  await page.waitForSelector('[data-testid="reader-left-empty"]')
+  assert.ok(
+    await page.$('[data-testid="reader-close-left"]'),
+    '删除左栏文档所属 Spec 后仍应保留拆分结构'
+  )
 
   console.log('10. 校验原始 Spec 目录未被修改、控制台无报错')
   assert.deepEqual(snapshotDir(specDir), specSnapshotBefore)

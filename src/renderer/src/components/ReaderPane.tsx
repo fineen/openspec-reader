@@ -1,14 +1,17 @@
-import type { InterpretationRecord } from '@shared/types'
+import { useEffect, useRef } from 'react'
+import type { PaneId, ReaderView } from '../lib/readerPanes'
 import logoUrl from '../assets/logo.svg'
 import { formatDateTime, formatDuration } from '../lib/format'
 import { MarkdownView } from './MarkdownView'
-import { ClockIcon, CpuIcon, DownloadIcon, FileTextIcon, SparklesIcon } from './icons'
-
-export type ReaderView =
-  | { kind: 'empty' }
-  | { kind: 'file'; relativePath: string; content: string; loading: boolean }
-  | { kind: 'interpretation'; record: InterpretationRecord; content: string; loading: boolean }
-  | { kind: 'live' }
+import {
+  ClockIcon,
+  ColumnsIcon,
+  CpuIcon,
+  DownloadIcon,
+  FileTextIcon,
+  SparklesIcon,
+  XIcon
+} from './icons'
 
 export interface LiveMeta {
   modelName: string
@@ -17,10 +20,15 @@ export interface LiveMeta {
 }
 
 interface ReaderPaneProps {
+  pane: PaneId
   view: ReaderView
   liveContent: string
   liveMeta: LiveMeta | null
   exporting: boolean
+  canSplit: boolean
+  canClose: boolean
+  onSplit: () => void
+  onClose: () => void
   onExportPdf: () => void
 }
 
@@ -77,7 +85,7 @@ function ExportPdfButton({
       data-testid="export-pdf-button"
       disabled={exporting}
       onClick={onExportPdf}
-      className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[12px] font-medium text-slate-600 transition enabled:hover:border-indigo-200 enabled:hover:bg-indigo-50 enabled:hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[12px] font-medium text-slate-600 transition enabled:hover:border-indigo-200 enabled:hover:bg-indigo-50 enabled:hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
     >
       {exporting ? (
         <span className="h-3 w-3 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
@@ -89,111 +97,241 @@ function ExportPdfButton({
   )
 }
 
+function viewKeyOf(view: ReaderView): string {
+  if (view.kind === 'file') return `file:${view.specId}:${view.relativePath}`
+  if (view.kind === 'interpretation') return `interpretation:${view.record.id}`
+  if (view.kind === 'live') return `live:${view.specId}`
+  return 'empty'
+}
+
+function SplitButton({ onSplit }: { onSplit: () => void }): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      data-testid="reader-split-button"
+      title="左右拆分对比"
+      onClick={onSplit}
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[12px] font-medium text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+    >
+      <ColumnsIcon className="h-3.5 w-3.5" />
+      拆分
+    </button>
+  )
+}
+
+function ClosePaneButton({
+  pane,
+  onClose
+}: {
+  pane: PaneId
+  onClose: () => void
+}): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      data-testid={`reader-close-${pane}`}
+      title="关闭此阅读区"
+      onClick={onClose}
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[12px] font-medium text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+    >
+      <XIcon className="h-3.5 w-3.5" />
+      关闭
+    </button>
+  )
+}
+
+function PaneEmptyPlaceholder({ pane }: { pane: PaneId }): React.JSX.Element {
+  return (
+    <div
+      data-testid={pane === 'right' ? 'reader-right-empty' : 'reader-left-empty'}
+      className="flex h-full min-h-[240px] flex-col items-center justify-center px-6 text-center"
+    >
+      <ColumnsIcon className="h-7 w-7 text-slate-300" />
+      <p className="mt-3 text-[13px] font-medium text-slate-600">
+        {pane === 'right' ? '从左侧选择文件或解读记录' : '此栏暂无文档'}
+      </p>
+      <p className="mt-1 max-w-[260px] text-xs leading-5 text-slate-400">
+        {pane === 'right'
+          ? '点击中栏文件、历史解读或「智能解读」，即可在此栏与左侧内容并排对比。'
+          : '可点击右上角关闭此栏，回到单栏阅读。'}
+      </p>
+    </div>
+  )
+}
+
 function MetaBar({
+  pane,
   view,
   liveMeta,
   exporting,
+  canSplit,
+  canClose,
+  onSplit,
+  onClose,
   onExportPdf
 }: {
+  pane: PaneId
   view: ReaderView
   liveMeta: LiveMeta | null
   exporting: boolean
+  canSplit: boolean
+  canClose: boolean
+  onSplit: () => void
+  onClose: () => void
   onExportPdf: () => void
 }): React.JSX.Element | null {
-  if (view.kind === 'empty') return null
+  if (view.kind === 'empty' && !canClose) return null
+
+  const showExport = (view.kind === 'file' || view.kind === 'interpretation') && !view.loading
 
   return (
     <div className="flex h-11 shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-4">
-      {view.kind === 'file' ? (
-        <>
-          <FileTextIcon className="h-4 w-4 shrink-0 text-indigo-500" />
-          <span
-            className="min-w-0 truncate font-mono text-[12.5px] text-slate-700"
-            title={view.relativePath}
-            data-testid="reader-file-path"
-          >
-            {view.relativePath}
-          </span>
-          <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500">
-            只读原文
-          </span>
-          {!view.loading ? (
-            <ExportPdfButton exporting={exporting} onExportPdf={onExportPdf} />
-          ) : null}
-        </>
-      ) : null}
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+        {view.kind === 'empty' ? (
+          <>
+            <ColumnsIcon className="h-4 w-4 shrink-0 text-indigo-500" />
+            <span className="truncate text-[13px] font-semibold text-slate-800">对比阅读</span>
+          </>
+        ) : null}
 
-      {view.kind === 'interpretation' ? (
-        <>
-          <SparklesIcon className="h-4 w-4 shrink-0 text-indigo-500" />
-          <span
-            className="min-w-0 truncate text-[13px] font-semibold text-slate-800"
-            data-testid="reader-model-name"
-            title={view.record.modelName}
-          >
-            {view.record.modelName}
-          </span>
-          <span className="shrink-0 text-slate-300">·</span>
-          <span
-            className="inline-flex shrink-0 items-center gap-1 font-mono text-[12.5px] text-slate-600"
-            data-testid="reader-created-at"
-          >
-            <ClockIcon className="h-3.5 w-3.5 text-slate-400" />
-            {formatDateTime(view.record.createdAt)}
-          </span>
-          <span
-            className="hidden shrink-0 items-center gap-1 text-[11px] text-slate-400 lg:inline-flex"
-            title="使用的模型与生成耗时"
-          >
-            <CpuIcon className="h-3.5 w-3.5" />
-            {view.record.model} · {formatDuration(view.record.durationMs)} · {view.record.fileCount}{' '}
-            个文件
-          </span>
-          {!view.loading ? (
-            <ExportPdfButton exporting={exporting} onExportPdf={onExportPdf} />
-          ) : null}
-        </>
-      ) : null}
-
-      {view.kind === 'live' ? (
-        <>
-          <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
-          <span className="shrink-0 text-[13px] font-semibold text-indigo-700">
-            {liveMeta?.stopping ? '正在停止生成…' : '正在生成智能解读…'}
-          </span>
-          {liveMeta ? (
-            <>
-              <span className="shrink-0 text-slate-300">·</span>
-              <span className="min-w-0 truncate text-[12.5px] text-slate-600">{liveMeta.modelName}</span>
-              <span className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[12px] text-slate-400">
-                <ClockIcon className="h-3.5 w-3.5" />
-                {formatDateTime(liveMeta.startedAt)}
+        {view.kind === 'file' ? (
+          <>
+            <FileTextIcon className="h-4 w-4 shrink-0 text-indigo-500" />
+            <span
+              className="min-w-0 truncate font-mono text-[12.5px] text-slate-700"
+              title={view.relativePath}
+              data-testid="reader-file-path"
+            >
+              {view.relativePath}
+            </span>
+            {!canClose ? (
+              <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500">
+                只读原文
               </span>
-            </>
-          ) : null}
-        </>
-      ) : null}
+            ) : null}
+          </>
+        ) : null}
+
+        {view.kind === 'interpretation' ? (
+          <>
+            <SparklesIcon className="h-4 w-4 shrink-0 text-indigo-500" />
+            <span
+              className="min-w-0 truncate text-[13px] font-semibold text-slate-800"
+              data-testid="reader-model-name"
+              title={view.record.modelName}
+            >
+              {view.record.modelName}
+            </span>
+            <span className="shrink-0 text-slate-300">·</span>
+            <span
+              className={`shrink-0 items-center gap-1 font-mono text-[12.5px] text-slate-600 ${
+                canClose ? 'hidden xl:inline-flex' : 'inline-flex'
+              }`}
+              data-testid="reader-created-at"
+            >
+              <ClockIcon className="h-3.5 w-3.5 text-slate-400" />
+              {formatDateTime(view.record.createdAt)}
+            </span>
+            {!canClose ? (
+              <span
+                className="hidden shrink-0 items-center gap-1 text-[11px] text-slate-400 lg:inline-flex"
+                title="使用的模型与生成耗时"
+              >
+                <CpuIcon className="h-3.5 w-3.5" />
+                {view.record.model} · {formatDuration(view.record.durationMs)} ·{' '}
+                {view.record.fileCount} 个文件
+              </span>
+            ) : null}
+          </>
+        ) : null}
+
+        {view.kind === 'live' ? (
+          <>
+            <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
+            <span className="shrink-0 text-[13px] font-semibold text-indigo-700">
+              {liveMeta?.stopping ? '正在停止生成…' : '正在生成智能解读…'}
+            </span>
+            {liveMeta ? (
+              <>
+                <span className="shrink-0 text-slate-300">·</span>
+                <span className="min-w-0 truncate text-[12.5px] text-slate-600">
+                  {liveMeta.modelName}
+                </span>
+              </>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        {view.kind === 'live' && liveMeta ? (
+          <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[12px] text-slate-400">
+            <ClockIcon className="h-3.5 w-3.5" />
+            {formatDateTime(liveMeta.startedAt)}
+          </span>
+        ) : null}
+        {showExport ? <ExportPdfButton exporting={exporting} onExportPdf={onExportPdf} /> : null}
+        {canSplit ? <SplitButton onSplit={onSplit} /> : null}
+        {canClose ? <ClosePaneButton pane={pane} onClose={onClose} /> : null}
+      </div>
     </div>
   )
 }
 
 export function ReaderPane({
+  pane,
   view,
   liveContent,
   liveMeta,
   exporting,
+  canSplit,
+  canClose,
+  onSplit,
+  onClose,
   onExportPdf
 }: ReaderPaneProps): React.JSX.Element {
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const viewKey = viewKeyOf(view)
+
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [viewKey])
+
   return (
-    <main className="flex min-w-0 flex-1 flex-col bg-[#f8fafc]" aria-label="阅读区">
+    <section
+      data-testid={`reader-pane-${pane}`}
+      aria-label={
+        pane === 'left' && !canClose
+          ? '阅读区'
+          : pane === 'left'
+            ? '左侧阅读区'
+            : '右侧阅读区'
+      }
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#f8fafc]"
+    >
       <MetaBar
+        pane={pane}
         view={view}
         liveMeta={liveMeta}
         exporting={exporting}
+        canSplit={canSplit}
+        canClose={canClose}
+        onSplit={onSplit}
+        onClose={onClose}
         onExportPdf={onExportPdf}
       />
-      <div className="scroll-area min-h-0 flex-1 overflow-y-auto" data-testid="reader-scroll">
-        {view.kind === 'empty' ? <EmptyReader /> : null}
+      <div
+        ref={scrollRef}
+        className="scroll-area min-h-0 flex-1 overflow-y-auto"
+        data-testid="reader-scroll"
+      >
+        {view.kind === 'empty' ? (
+          canClose ? (
+            <PaneEmptyPlaceholder pane={pane} />
+          ) : (
+            <EmptyReader />
+          )
+        ) : null}
 
         {view.kind === 'file' || view.kind === 'interpretation' ? (
           view.loading ? (
@@ -220,6 +358,6 @@ export function ReaderPane({
           </div>
         ) : null}
       </div>
-    </main>
+    </section>
   )
 }

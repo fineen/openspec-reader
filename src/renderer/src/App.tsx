@@ -21,7 +21,7 @@ import { FilesPanel } from './components/FilesPanel'
 import { InterpretationsPanel } from './components/InterpretationsPanel'
 import { ModelConfigDialog } from './components/ModelConfigDialog'
 import { PromptConfigDialog } from './components/PromptConfigDialog'
-import { ReaderPane, type ReaderView } from './components/ReaderPane'
+import { ReaderPane } from './components/ReaderPane'
 import { ResizeHandle } from './components/ResizeHandle'
 import { SpecFormDialog } from './components/SpecFormDialog'
 import { SpecSidebar } from './components/SpecSidebar'
@@ -29,6 +29,7 @@ import { ToastStack, type ToastItem, type ToastKind } from './components/Toast'
 import { TopBar } from './components/TopBar'
 import { resolveAutoOpenTarget } from './lib/autoOpen'
 import { clamp, formatDateTime } from './lib/format'
+import type { ReaderView } from './lib/readerPanes'
 
 interface ActiveGeneration {
   requestId: string | null
@@ -411,7 +412,13 @@ export default function App(): React.JSX.Element {
       const seq = ++viewSeqRef.current
       setSelectedFilePath(file.relativePath)
       setSelectedRecordId(null)
-      applyReader({ kind: 'file', relativePath: file.relativePath, content: '', loading: true })
+      applyReader({
+        kind: 'file',
+        specId,
+        relativePath: file.relativePath,
+        content: '',
+        loading: true
+      })
       const result = await window.api.specs.readFile(specId, file.relativePath)
       if (seq !== viewSeqRef.current || selectedSpecIdRef.current !== specId) return
       if (!result.ok) {
@@ -422,6 +429,7 @@ export default function App(): React.JSX.Element {
       }
       applyReader({
         kind: 'file',
+        specId,
         relativePath: result.data.relativePath,
         content: result.data.content,
         loading: false
@@ -477,7 +485,9 @@ export default function App(): React.JSX.Element {
       setSelectedFilePath(null)
       setSelectedRecordId(null)
       applyReader(
-        specId && generationsRef.current[specId] ? { kind: 'live' } : { kind: 'empty' }
+        specId && generationsRef.current[specId]
+          ? { kind: 'live', specId }
+          : { kind: 'empty' }
       )
 
       if (!specId) {
@@ -526,7 +536,7 @@ export default function App(): React.JSX.Element {
         files: nextFiles
       })
       if (target === 'live') {
-        applyReader({ kind: 'live' })
+        applyReader({ kind: 'live', specId })
       } else if (target === 'latest-record') {
         void openRecord(specId, nextRecords[0], nextFiles[0] ?? null)
       } else if (target === 'first-file') {
@@ -685,7 +695,7 @@ export default function App(): React.JSX.Element {
     viewSeqRef.current += 1
     setSelectedFilePath(null)
     setSelectedRecordId(null)
-    applyReader({ kind: 'live' })
+    applyReader({ kind: 'live', specId })
   }
 
   async function handleSelectRecord(record: InterpretationRecord): Promise<void> {
@@ -740,7 +750,7 @@ export default function App(): React.JSX.Element {
     viewSeqRef.current += 1
     setSelectedFilePath(null)
     setSelectedRecordId(null)
-    applyReader({ kind: 'live' })
+    applyReader({ kind: 'live', specId })
 
     const pending: ActiveGeneration = {
       requestId: null,
@@ -1002,21 +1012,31 @@ export default function App(): React.JSX.Element {
           onPointerDown={(event) => beginColumnDrag('middle', event)}
         />
 
-        <ReaderPane
-          view={reader}
-          liveContent={selectedGeneration?.content ?? ''}
-          liveMeta={
-            selectedGeneration
-              ? {
-                  modelName: selectedGeneration.modelName,
-                  startedAt: selectedGeneration.startedAt,
-                  stopping: selectedGeneration.stopping
-                }
-              : null
-          }
-          exporting={exporting}
-          onExportPdf={() => void handleExportPdf()}
-        />
+        <main
+          className="flex min-h-0 min-w-0 flex-1 bg-[#f8fafc]"
+          aria-label="阅读区"
+        >
+          <ReaderPane
+            pane="left"
+            view={reader}
+            liveContent={selectedGeneration?.content ?? ''}
+            liveMeta={
+              selectedGeneration
+                ? {
+                    modelName: selectedGeneration.modelName,
+                    startedAt: selectedGeneration.startedAt,
+                    stopping: selectedGeneration.stopping
+                  }
+                : null
+            }
+            exporting={exporting}
+            canSplit={false}
+            canClose={false}
+            onSplit={() => undefined}
+            onClose={() => undefined}
+            onExportPdf={() => void handleExportPdf()}
+          />
+        </main>
       </div>
 
       {specDialog ? (

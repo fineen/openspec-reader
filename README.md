@@ -1,0 +1,324 @@
+# OpenSpec智能解读
+
+> 把 OpenSpec 规范文档整合成人类一眼就能看懂的 AI 中文解读报告。
+
+OpenSpec 生成的 `proposal.md`、`specs/**/spec.md`、`design.md`、`tasks.md` 等文档是写给 AI 编码智能体看的“行为契约”，人类直接阅读往往晦涩。**OpenSpec智能解读** 是一款 macOS 桌面应用：读取指定 Spec 目录下的全部 Markdown，调用任意 OpenAI Chat Completions 兼容大模型，流式生成整合、通俗、可视化的中文解读报告，并在应用内管理 Spec、模型配置与历史解读。
+
+应用**只读**原始 Spec 目录，绝不编辑、重命名或删除其中的任何文件。
+
+![主界面：三栏布局与智能解读报告（Mermaid 流程图）](docs/screenshots/main.png)
+
+> 截图来自 E2E 冒烟测试（使用本地 Mock 模型服务与示例 Spec 目录）。
+
+## 功能特性
+
+- **三栏可拖拽布局**：左侧 Spec 列表；中栏上方 Markdown 文件列表、下方解读历史；右侧阅读区。分栏宽度与中栏上下比例可拖拽并持久化。
+- **Spec 管理**：添加、编辑、删除 Spec；支持原生目录选择；中栏按相对路径排序展示全部 `.md` / `.markdown` 文件并支持只读原文预览。
+- **模型配置管理**：内置 DeepSeek、智谱 GLM、OpenCode Go 与自定义 OpenAI Compatible 四种 Provider 预设；支持新增、编辑、删除、测试连接；API Key 以密码框输入且不回显已存密钥；默认选中第一个配置，切换选择会持久化，选中项被删除时自动回退到第一个可用配置。
+- **流式智能解读**：一键生成解读报告，生成中禁用「智能解读」按钮并提供「停止生成」；失败、超时、空响应或手动停止均**不会**产生记录或残留文件；每次成功生成都是全新记录，不覆盖旧记录。
+- **解读历史**：按时间倒序展示，每条记录显示生成时间与模型名称；阅读区顶部高亮**模型名称**与**生成时间**；删除记录时同步清除本地对应的 `.md` 文件。
+- **高质量阅读区**：GFM 表格、任务列表、代码高亮、Mermaid 图表渲染；Mermaid 渲染失败时回退展示源码并提示；流式生成中实时渲染。
+- **内置中文 System Prompt**：强制要求全局整合、口语化表达、新旧行为对照表（重点标注 MODIFIED / REMOVED）、架构师视角 + Mermaid、字段/接口/配置变更清单、用户故事与验收清单、3～5 条风险与待确认决策点。
+- **本地安全存储**：所有应用数据只写入 `userData` 目录；API Key 优先使用系统密钥链（Electron `safeStorage` 异步加密）保存，不向渲染进程回传明文。
+
+## 界面截图
+
+| 模型配置与测试连接 | 添加 Spec |
+| --- | --- |
+| ![模型配置弹窗](docs/screenshots/model-config.png) | ![添加 Spec 弹窗](docs/screenshots/spec-form.png) |
+
+| 删除解读二次确认 | 主界面（Mermaid 流程图） |
+| --- | --- |
+| ![删除解读确认](docs/screenshots/delete-confirm.png) | ![主界面](docs/screenshots/main.png) |
+
+## 技术栈
+
+| 关注点 | 选型 |
+| --- | --- |
+| 桌面框架 | Electron 45（`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`） |
+| 构建 | electron-vite 6 + Vite 8 + TypeScript 7 |
+| 界面 | React 19 + Tailwind CSS v4 |
+| Markdown / 图表 | react-markdown + remark-gfm + rehype-highlight + highlight.js；mermaid（`securityLevel: 'strict'`） |
+| 打包 | electron-builder 26（macOS `dmg` + `zip`，arm64 / x64） |
+| 测试 | Vitest（单元/集成）+ 本地 Mock OpenAI SSE 服务 + Playwright Electron E2E |
+| 图标生成 | sharp（devDependency）+ macOS `iconutil` |
+
+## 环境要求
+
+- macOS 11 及以上（本次开发与打包验证环境：macOS 15.6.1 arm64，Node.js 22.22.0，npm 10.9.4）。
+- 开发与打包需要下载 npm 包、Electron 二进制与 electron-builder 工具；仓库根目录的 `.npmrc` 已配置国内 npmmirror 镜像。
+
+## 快速开始
+
+### 1. 安装依赖
+
+```bash
+npm install
+```
+
+若 `npm install` 后 `node_modules/electron/dist` 缺失（部分 npm 版本不会自动执行 Electron 的 postinstall 下载），手动执行一次：
+
+```bash
+ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ node node_modules/electron/install.js
+```
+
+### 2. 开发运行
+
+```bash
+npm run dev          # 启动开发模式（主进程 + preload + 渲染进程 HMR）
+npm run build        # 构建产物到 out/
+npm run start        # 预览构建产物
+```
+
+### 3. 测试与校验
+
+```bash
+npm run typecheck    # 主进程/Node 侧与渲染进程两侧 TypeScript 检查
+npm test             # Vitest 单元与集成测试（10 个文件，86 个用例）
+npm run build        # 构建
+npm run test:e2e     # Playwright Electron 冒烟测试（9 步全流程，约 12 秒）
+```
+
+E2E 冒烟测试会启动真实 Electron 窗口，并内置了一个本地 Mock OpenAI 兼容 SSE 服务与临时 `userData` 目录，无需真实 API Key。测试脚本覆盖：
+
+1. 添加 Spec 并校验文件列表排序与过滤
+2. 预览嵌套目录（`specs/access-control/spec.md`）的 Markdown 原文
+3. 添加模型配置并测试连接
+4. 添加第二个配置，验证模型选择持久化与删除回退
+5. 流式生成解读（校验流式推送、按钮禁用/恢复、表格与 Mermaid 渲染、模型名称/生成时间高亮、落盘内容、System Prompt 与全部文件上下文）
+6. 停止生成：不产生记录、不残留文件、按钮恢复可点击
+7. 再次生成新解读：不覆盖旧记录
+8. 删除解读记录：索引与本地 `.md` 文件同步清除
+9. 校验原始 Spec 目录完全未被修改、渲染进程控制台无报错
+
+> E2E 脚本启动 Electron 时附加了 `--no-sandbox --disable-gpu` 测试参数，用于兼容受限制的沙箱/CI 环境（嵌套 Chromium 沙箱在这些环境中可能无法初始化）。应用自身的 `webPreferences`（`contextIsolation`、`sandbox`、`nodeIntegration: false`）保持不变。
+>
+> 同时，E2E 会刷新 `docs/screenshots/` 下的界面截图；`npm run test:e2e -- --keep` 可保留临时目录便于排查。
+
+### 4. 打包 macOS 应用
+
+```bash
+npm run dist:mac         # 依次打包 arm64 与 x64
+npm run dist:mac:arm64   # 仅 arm64
+npm run dist:mac:x64     # 仅 x64
+```
+
+产物输出到 `release/`：
+
+| 文件 | 说明 |
+| --- | --- |
+| `release/OpenSpecReader-0.1.0-arm64.dmg` | Apple Silicon 安装镜像 |
+| `release/OpenSpecReader-0.1.0-x64.dmg` | Intel 安装镜像 |
+| `release/OpenSpecReader-0.1.0-arm64.zip` / `-x64.zip` | 对应架构压缩包 |
+| `release/mac-arm64/OpenSpec智能解读.app` / `release/mac/OpenSpec智能解读.app` | 解包后的应用 |
+
+打包配置见 `electron-builder.yml`：`appId: com.openspec.reader`、`productName: OpenSpec智能解读`、`icon: build/icon.icns`、`identity: null`（不签名/不公证）、`asar: true`，`app.asar` 仅包含 `out/` 与 `package.json`（不携带 `node_modules`，渲染进程依赖已由 Vite 打包）。
+
+> 应用为未签名版本。若从网络下载后首次打开被 Gatekeeper 拦截，请在 Finder 中右键应用选择「打开」，或执行：
+>
+> ```bash
+> xattr -dr com.apple.quarantine "/Applications/OpenSpec智能解读.app"
+> ```
+
+### 5. 重新生成图标
+
+```bash
+npm run icons
+```
+
+以 `build/icon.svg` 为源，生成 `build/icon.png`（1024×1024）、`build/icon-512.png`、`build/icon-32.png`、`build/icon.iconset/` 全部尺寸，并经 macOS `iconutil` 合成 `build/icon.icns`，同时同步到 `src/renderer/src/assets/logo.svg`。开发模式下窗口与 Dock 图标使用 `build/icon.png`，打包应用使用 `build/icon.icns`。
+
+## 使用指南
+
+### Spec 管理
+
+- 点击左栏「添加 Spec」，填写标题并选择包含 OpenSpec 文档的目录（或直接粘贴路径）。标题必填；目录必须存在且为目录。
+- 选中 Spec 后，中栏上方列出目录下递归扫描到的全部 `.md` / `.markdown` 文件（按相对路径排序），点击即可在阅读区只读预览原文。
+- 悬停 Spec 条目可编辑或删除。删除 Spec 时会弹出确认框，默认勾选「同时删除关联的解读记录」：
+  - 勾选：同时删除该 Spec 的全部历史解读索引项与本地 `.md` 文件。
+  - 取消勾选：仅从应用列表中移除该 Spec，保留孤立的解读记录文件。
+  - 无论哪种选择，**都不会触碰磁盘上的原始 Spec 目录**。
+- 若原目录被移动或删除，文件面板会展示错误与重试入口，可通过编辑 Spec 修正目录。
+
+### 模型配置
+
+点击顶栏「模型配置」打开管理弹窗。Provider 预设如下（Base URL 与默认模型均可手动修改）：
+
+| Provider | 名称 | Base URL 预设 | 默认模型预设 |
+| --- | --- | --- | --- |
+| `deepseek` | DeepSeek | `https://api.deepseek.com` | `deepseek-flash` |
+| `zhipu` | 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4/` | `glm-5.4` |
+| `opencode-go` | OpenCode Go | `https://opencode.ai/inference/go/openai/v1` | `kimi-k2.6` |
+| `custom` | 自定义 OpenAI Compatible | 空 | 空 |
+
+- 接口端点会自动规范化：去掉末尾 `/`，若尚未以 `/chat/completions` 结尾则自动追加。
+- 每次请求携带 `Authorization: Bearer <API Key>`、`Content-Type: application/json`、自定义 `User-Agent` 与稳定的 `x-opencode-session` 请求头（OpenCode Go 需要，其他兼容服务会忽略）。
+- 「测试连接」使用非流式请求（`max_tokens: 16`）验证地址、Key 与模型，返回耗时与模型回复，或中文失败原因。
+- 新增配置必须填写 API Key；编辑配置时留空表示沿用已保存密钥，填写则替换。已保存的 API Key 不会回显到界面，也不会返回给渲染进程。
+- 顶栏模型下拉选择器默认选中第一个配置；切换后写入 `settings.json`。若上次选中的配置被删除或已不存在，会自动回退到第一个可用配置；没有任何配置时禁用「智能解读」并引导前往配置。
+
+### 生成与停止解读
+
+- 选中 Spec 与模型后，点击中栏紫色的「智能解读」按钮开始流式生成；生成期间按钮禁用并显示「停止生成」。
+- 生成中的实时内容会置顶显示为「正在生成…」条目，切换查看其他原文或历史解读不会丢失流式状态。
+- 点击「停止生成」会立即中止请求；出错、超时、空响应或手动停止都不会创建记录或残留本地文件，界面恢复可操作。
+- 成功生成后，报告保存为一条全新历史记录（不覆盖旧记录），阅读区顶部高亮展示模型名称与生成时间（本地时间 `YYYY-MM-DD HH:mm:ss`）。
+
+### 阅读区渲染
+
+- 支持 GitHub Flavored Markdown：表格、任务列表、删除线等。
+- 代码块使用 highlight.js 高亮；`language-mermaid` 代码块渲染为 Mermaid 图表。
+- Mermaid 语法错误或渲染失败时回退展示源码并给出提示。
+- 不启用 `rehype-raw`，原始 HTML 默认转义；外部链接仅允许 `http:` / `https:` 并通过系统浏览器打开。
+
+## 内置 System Prompt
+
+`src/shared/prompt.ts` 内置中文解读提示词，强制模型输出以下结构：
+
+1. 标题 + 「一句话看懂」摘要
+2. 这次改动到底在做什么（背景、动机、目标）
+3. 新旧行为对照表：`功能 / 场景 | 原本怎样 | 现在怎样 | 影响范围 | 风险等级`，重点标注 MODIFIED / REMOVED
+4. 架构与流程解读：架构师视角说明为什么这样设计、为什么不选其他方案，并附至少一张 Mermaid 图
+5. 字段 / 接口 / 配置变更清单表格
+6. 用户故事与验收清单（把 WHEN/THEN 改写成「作为…我希望…以便…」+ 可手工执行的验收结果）
+7. 风险与待确认决策点（3～5 条）
+
+写作约束包括：跨文件整合而非逐文件复述；日常口语化，避免 SHALL/MUST 契约腔；不编造原文没有的内容，无某类变更时明确写「本次无此类变更」；Mermaid 节点文本用双引号包裹。User 消息按 `===== FILE: <relativePath> =====` 分隔并附全部文件原文。
+
+## 数据与安全
+
+### 存储位置
+
+所有应用数据只写在 Electron `userData` 目录下，默认：
+
+```
+~/Library/Application Support/OpenSpec智能解读/data/
+├── specs.json                    # Spec[]
+├── models.json                   # ModelConfig[]（API Key 为密文或本地编码）
+├── settings.json                 # { selectedModelId: string | null }
+└── interpretations/
+    ├── index.json                # InterpretationRecord[]（不含正文，按时间倒序）
+    └── files/<id>.md             # 每条解读的 Markdown 正文
+```
+
+- JSON 写入均采用「写临时文件 → rename」的原子替换；文件缺失按空初始值处理，损坏 JSON 报错而非静默覆盖。
+- 可通过环境变量 `OPENSPEC_READER_USER_DATA` 覆盖 `userData` 目录（E2E 与便携/测试场景使用）：
+
+  ```bash
+  OPENSPEC_READER_USER_DATA=/tmp/openspec-user-data npm run dev
+  ```
+
+- 删除解读时先删除对应的 `interpretations/files/<id>.md`（不存在则忽略），再从索引中移除。
+
+### API Key 保护
+
+- 主进程通过 Electron `safeStorage` 异步接口（`isAsyncEncryptionAvailable` / `encryptStringAsync` / `decryptStringAsync`）加密 API Key，以 `enc:` + base64 存入 `models.json`。
+- 若系统密钥链不可用，或可用性为真但实际加密失败（例如受限环境、密钥链被锁定），自动降级为 `plain:` + base64 本地编码存储。`plain:` 仅为编码而非加密，仅作兼容回退；此时界面中仍不会回显密钥。
+- 已保存的 `enc:` 密钥在无法访问密钥链解密时，会提示编辑该模型配置重新填写 API Key。
+- 渲染进程只能拿到 `hasApiKey` 布尔值，永远接触不到明文或密文 API Key；日志与错误消息中不输出密钥。
+
+### Electron 安全基线
+
+- `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`、`webSecurity: true`。
+- 渲染进程仅通过 preload 的 `contextBridge` 白名单 `window.api` 访问主进程能力，不暴露 `ipcRenderer`。
+- 生产打包版本通过 `onHeadersReceived` 注入 CSP：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'`。
+- 窗口创建、外部链接打开、路径越界防护均在主进程完成；扫描 Spec 时过滤符号链接/越界路径，读取文件必须位于 Spec 目录内且为允许的 Markdown 扩展名。
+
+## 项目结构
+
+```
+openspec_reader/
+├── .npmrc                        # npmmirror 镜像（registry / electron / electron-builder）
+├── electron-builder.yml          # macOS arm64/x64 打包配置
+├── electron.vite.config.ts       # 主进程 / preload / 渲染进程构建配置
+├── vitest.config.mts             # 单元测试配置
+├── build/                        # 应用图标源与全套产物（icon.svg / icon.png / icon.icns / icon.iconset）
+├── scripts/generate-icons.mjs    # 图标生成脚本
+├── docs/
+│   ├── plans/                    # 设计文档与实施计划（superpowers 流程产物）
+│   └── screenshots/              # README 使用的界面截图（由 E2E 生成）
+├── src/
+│   ├── shared/                   # 三进程共享契约
+│   │   ├── types.ts              # 领域类型、IPC 结果与错误码
+│   │   ├── ipc.ts                # IPC 通道常量
+│   │   ├── api.ts                # window.api 的类型定义 DesktopApi
+│   │   ├── providers.ts          # Provider 预设
+│   │   └── prompt.ts             # 内置 System Prompt 与上下文拼接
+│   ├── main/
+│   │   ├── index.ts              # 生命周期、窗口、Dock 图标、CSP、外链策略
+│   │   ├── ipc.ts                # IPC Handler 注册与 Service 组装
+│   │   └── services/             # 不依赖 electron，可独立单测
+│   │       ├── store.ts          # userData JSON 原子读写、索引与级联删除
+│   │       ├── specScanner.ts    # Markdown 扫描、排序、目录校验与安全读取
+│   │       ├── secretStore.ts    # safeStorage 加解密与降级
+│   │       ├── sse.ts            # SSE 流解析
+│   │       ├── llmClient.ts      # OpenAI 兼容流式客户端、测试连接、超时与错误映射
+│   │       ├── modelService.ts   # 模型配置 CRUD、选中项记忆与回退、连接测试
+│   │       ├── interpretationService.ts  # 单活动请求守卫、流式推送、成功落盘
+│   │       └── errors.ts         # AppErrorException 与错误归一化
+│   ├── preload/index.ts          # contextBridge 暴露类型安全 window.api
+│   └── renderer/
+│       ├── index.html
+│       └── src/
+│           ├── main.tsx / App.tsx / styles.css
+│           ├── assets/logo.svg
+│           ├── lib/format.ts
+│           └── components/       # TopBar、SpecSidebar、FilesPanel、InterpretationsPanel、
+│                                 # ReaderPane、MarkdownView、MermaidDiagram、Modal、
+│                                 # SpecFormDialog、ModelConfigDialog、ConfirmDialog、Toast 等
+└── tests/
+    ├── shared/                   # prompt / providers
+    ├── main/                     # store / specScanner / secretStore / sse / llmClient / 服务
+    ├── renderer/                 # format
+    └── e2e/smoke.mjs             # Playwright Electron 冒烟测试
+```
+
+## 常见问题
+
+**启动 Electron 报 `sandbox initialization failed: Operation not permitted` 或 GPU 进程崩溃？**
+这是受限沙箱/容器环境不允许 Chromium 嵌套沙箱导致的，不是应用代码问题。请在正常 macOS 桌面会话中运行；CI 中可参考 E2E 脚本附加 `--no-sandbox --disable-gpu` 启动参数（仅用于测试环境）。
+
+**`npm install` 成功但 `npm run dev` 报找不到 Electron？**
+部分 npm 版本不会执行 Electron 的 postinstall 下载脚本，执行：
+
+```bash
+ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ node node_modules/electron/install.js
+```
+
+**镜像配置不生效或处于企业代理环境？**
+`.npmrc` 已写入 `registry`、`electron_mirror`、`electron_builder_binaries_mirror`（npmmirror）。可改用环境变量覆盖：
+
+```bash
+export npm_config_registry=https://registry.npmmirror.com
+export ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
+export ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/
+```
+
+**测试连接/生成失败如何排查？**
+主进程已将常见错误映射为中文原因：401/403（API Key 无效或无权限）、404（接口地址或模型名不正确）、429（请求过于频繁或额度不足）、5xx（模型服务暂时不可用）、网络错误（无法访问接口地址）、超时（首包 60 秒 / 流空闲 90 秒）、空响应（模型未返回有效内容）。先检查 Base URL（可只填到 `/v1`，应用会自动补 `/chat/completions`）、模型名称与 Key 是否有效。
+
+**提示「当前环境无法访问系统密钥链，无法解密已保存的 API Key」？**
+已保存的 `enc:` 密钥需要系统密钥链才能解密。请打开「模型配置」编辑该配置并重新填写 API Key；保存后如环境仍不可用会自动降级为 `plain:` 本地编码。
+
+**停止生成或生成失败后为什么没有历史记录？**
+这是设计行为：只有正常结束且返回有效内容的生成才会写入记录；取消、超时、出错、空响应都不会创建记录或残留文件。
+
+**打包应用首次打开提示「无法验证开发者」？**
+产物未签名（`identity: null`），请右键应用选择「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/OpenSpec智能解读.app"`。
+
+## 验证记录
+
+在本次交付环境中实际执行并通过：
+
+- `npm run typecheck`：通过
+- `npm test`：10 个测试文件、86 个用例全部通过
+- `npm run build`：构建成功
+- `npm run test:e2e`：9 步 E2E 冒烟测试全部通过（真实 Electron 窗口 + 本地 Mock SSE 服务）
+- `npm run dist:mac`：成功生成 arm64 与 x64 的 `.dmg` / `.zip` 产物；已实际启动打包后的 arm64 应用校验页面渲染与生产 CSP，控制台无报错；DMG 可正常挂载
+- 未使用真实大模型 API Key 进行联调（E2E 使用本地 Mock 服务），Provider 真实服务连通性请以「测试连接」结果为准
+
+## 相关文档
+
+- 设计文档：`docs/plans/2026-12-18-openspec-reader-design.md`
+- 实施计划：`docs/plans/2026-12-18-openspec-reader.md`
+- 协作者与智能体规范：`AGENTS.md`

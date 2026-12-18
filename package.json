@@ -1,5 +1,6 @@
 {
   "name": "openspec-reader",
+  "productName": "OpenSpec智能解读",
   "version": "0.1.0",
   "private": true,
   "description": "OpenSpec智能解读 — 将 OpenSpec 规范文档整合成人类易读的中文解读报告",
@@ -13,7 +14,7 @@
     "test": "vitest run",
     "test:e2e": "node tests/e2e/smoke.mjs",
     "icons": "node scripts/generate-icons.mjs",
-    "dist:mac": "electron-builder --mac",
+    "dist:mac": "npm run dist:mac:arm64 && npm run dist:mac:x64",
     "dist:mac:arm64": "electron-builder --mac --arm64",
     "dist:mac:x64": "electron-builder --mac --x64"
   },

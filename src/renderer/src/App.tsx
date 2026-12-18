@@ -217,8 +217,8 @@ export default function App(): React.JSX.Element {
       }
       if (result.data.canceled) return
       showToast('success', `PDF 已导出到 ${result.data.filePath}`)
-    } catch (error) {
-      showToast('error', error instanceof Error ? error.message : '导出 PDF 失败，请稍后重试')
+    } catch {
+      showToast('error', '导出 PDF 失败，请稍后重试')
     } finally {
       exportingRef.current = false
       setExporting(false)

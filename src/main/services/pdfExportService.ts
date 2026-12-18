@@ -18,6 +18,7 @@ export interface PdfExportServiceDeps {
   chooseSavePath: (defaultFileName: string) => Promise<string | null>
   renderPdf: (task: PdfExportTask) => Promise<Buffer>
   writePdfFile?: (filePath: string, data: Buffer) => Promise<void>
+  renamePdfFile?: (from: string, to: string) => Promise<void>
   generateTempSuffix?: () => string
 }
 
@@ -95,6 +96,8 @@ async function canonicalPathForWrite(filePath: string): Promise<string> {
 export function createPdfExportService(deps: PdfExportServiceDeps): PdfExportService {
   const writePdfFile =
     deps.writePdfFile ?? ((filePath: string, data: Buffer) => writeFile(filePath, data))
+  const renamePdfFile =
+    deps.renamePdfFile ?? ((from: string, to: string) => rename(from, to))
   const generateTempSuffix = deps.generateTempSuffix ?? ((): string => randomUUID())
   let exporting = false
 
@@ -175,18 +178,19 @@ export function createPdfExportService(deps: PdfExportServiceDeps): PdfExportSer
         tempPath = `${filePath}.${generateTempSuffix()}.tmp`
         try {
           await writePdfFile(tempPath, buffer)
-          await rename(tempPath, filePath)
+          await renamePdfFile(tempPath, filePath)
           tempPath = null
         } catch (error) {
+          if (error instanceof AppErrorException) throw error
           throw new AppErrorException('EXPORT_FAILED', `导出 PDF 失败：${errorMessage(error)}`)
         }
 
         return { canceled: false, filePath, fileName: basename(filePath) }
       } finally {
+        exporting = false
         if (tempPath) {
           await unlink(tempPath).catch(() => undefined)
         }
-        exporting = false
       }
     }
   }

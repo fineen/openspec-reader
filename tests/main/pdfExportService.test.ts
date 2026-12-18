@@ -4,8 +4,10 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
+import { rename as renameFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +17,7 @@ import {
   buildPdfHeaderTemplate,
   createPdfExportService,
   formatCompactTimestamp,
+  formatDisplayTimestamp,
   sanitizeFileNamePart,
   type PdfExportServiceDeps
 } from '@main/services/pdfExportService'
@@ -98,7 +101,7 @@ describe('pdfExportService', () => {
     expect(readdirSync(exportDir).filter((name) => name.endsWith('.tmp'))).toEqual([])
   })
 
-  it('嵌套相对路径的分隔符在默认文件名中替换为 -，且读取受路径边界保护', async () => {
+  it('嵌套相对路径的分隔符在默认文件名中替换为 -，且读取受路径边界保护并释放守卫', async () => {
     const spec = store.createSpec({ title: 'Auth', directory: specDir })
     const { service, renderPdf } = setupService()
 
@@ -115,6 +118,14 @@ describe('pdfExportService', () => {
       .exportPdf({ kind: 'specFile', specId: spec.id, relativePath: '../outside.md' })
       .catch((err: unknown) => err)
     expectAppError(error, 'PATH_OUTSIDE_SPEC')
+
+    const success = await service.exportPdf({
+      kind: 'specFile',
+      specId: spec.id,
+      relativePath: 'proposal.md'
+    })
+    expect(success.canceled).toBe(false)
+    expect(renderPdf).toHaveBeenCalledTimes(2)
   })
 
   it('导出智能解读：正文取本地记录、页眉含模型名与生成时间', async () => {
@@ -142,21 +153,26 @@ describe('pdfExportService', () => {
       interpretationId: 'record-1'
     })
 
-    const expectedStamp = formatCompactTimestamp(createdAt)
-    expect(result.canceled ? '' : result.fileName).toBe(
-      `访问控制改造-智能解读-${expectedStamp}.pdf`
+    expect(formatCompactTimestamp(createdAt)).toMatch(/^\d{8}-\d{4}$/)
+    expect(formatCompactTimestamp('not-a-date')).toBe('未知时间')
+    expect(formatDisplayTimestamp(createdAt)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+    expect(result.canceled ? '' : result.fileName).toMatch(
+      /^访问控制改造-智能解读-\d{8}-\d{4}\.pdf$/
     )
     expect(renderPdf.mock.calls[0][0].kind).toBe('interpretation')
     expect(renderPdf.mock.calls[0][0].content).toBe('# 智能解读正文')
     expect(renderPdf.mock.calls[0][0].headerText).toContain('Mock 主力')
     expect(renderPdf.mock.calls[0][0].headerText).toContain('访问控制改造')
+    expect(renderPdf.mock.calls[0][0].headerText).toContain(formatDisplayTimestamp(createdAt))
   })
 
-  it('用户取消保存面板时静默返回 canceled，不渲染也不写文件', async () => {
+  it('用户取消保存面板时静默返回 canceled，不渲染也不写文件，且释放守卫', async () => {
     const spec = store.createSpec({ title: 'Auth', directory: specDir })
-    const { service, renderPdf } = setupService({
-      chooseSavePath: vi.fn(async () => null)
-    })
+    const chooseSavePath = vi
+      .fn<(defaultFileName: string) => Promise<string | null>>()
+      .mockResolvedValueOnce(null)
+      .mockImplementation(async (name) => join(exportDir, name))
+    const { service, renderPdf } = setupService({ chooseSavePath })
 
     const result = await service.exportPdf({
       kind: 'specFile',
@@ -167,14 +183,24 @@ describe('pdfExportService', () => {
     expect(result).toEqual({ canceled: true })
     expect(renderPdf).not.toHaveBeenCalled()
     expect(readdirSync(exportDir)).toEqual([])
+
+    const retry = await service.exportPdf({
+      kind: 'specFile',
+      specId: spec.id,
+      relativePath: 'proposal.md'
+    })
+    expect(retry.canceled).toBe(false)
+    expect(renderPdf).toHaveBeenCalledTimes(1)
   })
 
-  it('拒绝将 PDF 保存到已登记 Spec 目录内，且不触发渲染', async () => {
+  it('拒绝将 PDF 保存到已登记 Spec 目录内，不触发渲染并释放守卫', async () => {
     const spec = store.createSpec({ title: 'Auth', directory: specDir })
     const forbiddenPath = join(specDir, 'exported.pdf')
-    const { service, renderPdf } = setupService({
-      chooseSavePath: vi.fn(async () => forbiddenPath)
-    })
+    const chooseSavePath = vi
+      .fn<(defaultFileName: string) => Promise<string | null>>()
+      .mockResolvedValueOnce(forbiddenPath)
+      .mockImplementation(async (name) => join(exportDir, name))
+    const { service, renderPdf } = setupService({ chooseSavePath })
 
     const error = await service
       .exportPdf({ kind: 'specFile', specId: spec.id, relativePath: 'proposal.md' })
@@ -183,17 +209,106 @@ describe('pdfExportService', () => {
     expectAppError(error, 'EXPORT_PATH_FORBIDDEN')
     expect(renderPdf).not.toHaveBeenCalled()
     expect(readdirSync(specDir).sort()).toEqual(['proposal.md', 'specs'])
+
+    const retry = await service.exportPdf({
+      kind: 'specFile',
+      specId: spec.id,
+      relativePath: 'proposal.md'
+    })
+    expect(retry.canceled).toBe(false)
+    expect(renderPdf).toHaveBeenCalledTimes(1)
+    expect(readdirSync(specDir).sort()).toEqual(['proposal.md', 'specs'])
+  })
+
+  it('目标路径等于 Spec 目录本身或位于嵌套子目录时拒绝', async () => {
+    const spec = store.createSpec({ title: 'Auth', directory: specDir })
+    const chooseSavePath = vi
+      .fn<(defaultFileName: string) => Promise<string | null>>()
+      .mockResolvedValueOnce(specDir)
+      .mockResolvedValueOnce(join(specDir, 'specs', 'auth', 'out.pdf'))
+    const { service, renderPdf } = setupService({ chooseSavePath })
+
+    const equalError = await service
+      .exportPdf({ kind: 'specFile', specId: spec.id, relativePath: 'proposal.md' })
+      .catch((err: unknown) => err)
+    expectAppError(equalError, 'EXPORT_PATH_FORBIDDEN')
+
+    const nestedError = await service
+      .exportPdf({ kind: 'specFile', specId: spec.id, relativePath: 'proposal.md' })
+      .catch((err: unknown) => err)
+    expectAppError(nestedError, 'EXPORT_PATH_FORBIDDEN')
+
+    expect(renderPdf).not.toHaveBeenCalled()
+    expect(readdirSync(specDir).sort()).toEqual(['proposal.md', 'specs'])
+    expect(readdirSync(join(specDir, 'specs', 'auth'))).toEqual(['spec.md'])
+  })
+
+  it('前缀相同的兄弟目录允许写入', async () => {
+    const spec = store.createSpec({ title: 'Auth', directory: specDir })
+    const backupDir = join(root, 'spec-backup')
+    const dotDir = join(root, '..foo')
+    mkdirSync(backupDir, { recursive: true })
+    mkdirSync(dotDir, { recursive: true })
+    const backupPath = join(backupDir, 'out.pdf')
+    const dotPath = join(dotDir, 'out.pdf')
+    const chooseSavePath = vi
+      .fn<(defaultFileName: string) => Promise<string | null>>()
+      .mockResolvedValueOnce(backupPath)
+      .mockResolvedValueOnce(dotPath)
+    const { service } = setupService({ chooseSavePath })
+
+    const first = await service.exportPdf({
+      kind: 'specFile',
+      specId: spec.id,
+      relativePath: 'proposal.md'
+    })
+    expect(first).toEqual({ canceled: false, filePath: backupPath, fileName: 'out.pdf' })
+    expect(readFileSync(backupPath).subarray(0, 5).toString()).toBe('%PDF-')
+
+    const second = await service.exportPdf({
+      kind: 'specFile',
+      specId: spec.id,
+      relativePath: 'proposal.md'
+    })
+    expect(second).toEqual({ canceled: false, filePath: dotPath, fileName: 'out.pdf' })
+    expect(readFileSync(dotPath).subarray(0, 5).toString()).toBe('%PDF-')
+  })
+
+  it('父目录为指向 Spec 目录的符号链接时拒绝写入', async () => {
+    const spec = store.createSpec({ title: 'Auth', directory: specDir })
+    const linkToRoot = join(root, 'link-root')
+    const linkToNested = join(root, 'link-nested')
+    symlinkSync(specDir, linkToRoot, 'dir')
+    symlinkSync(join(specDir, 'specs', 'auth'), linkToNested, 'dir')
+    const chooseSavePath = vi
+      .fn<(defaultFileName: string) => Promise<string | null>>()
+      .mockResolvedValueOnce(join(linkToRoot, 'out.pdf'))
+      .mockResolvedValueOnce(join(linkToNested, 'out.pdf'))
+    const { service, renderPdf } = setupService({ chooseSavePath })
+
+    const rootError = await service
+      .exportPdf({ kind: 'specFile', specId: spec.id, relativePath: 'proposal.md' })
+      .catch((err: unknown) => err)
+    expectAppError(rootError, 'EXPORT_PATH_FORBIDDEN')
+
+    const nestedError = await service
+      .exportPdf({ kind: 'specFile', specId: spec.id, relativePath: 'proposal.md' })
+      .catch((err: unknown) => err)
+    expectAppError(nestedError, 'EXPORT_PATH_FORBIDDEN')
+
+    expect(renderPdf).not.toHaveBeenCalled()
+    expect(readdirSync(specDir).sort()).toEqual(['proposal.md', 'specs'])
   })
 
   it('同一时间只允许一个导出任务（EXPORT_BUSY），结束后释放守卫', async () => {
     const spec = store.createSpec({ title: 'Auth', directory: specDir })
-    let releaseFirst: (() => void) | undefined
+    const firstDecision: { release?: () => void } = {}
     const chooseSavePath = vi
       .fn<(defaultFileName: string) => Promise<string | null>>()
       .mockImplementationOnce(
         (name) =>
           new Promise((resolvePath) => {
-            releaseFirst = () => resolvePath(join(exportDir, name))
+            firstDecision.release = () => resolvePath(join(exportDir, name))
           })
       )
       .mockImplementation(async (name) => join(exportDir, name))
@@ -213,7 +328,10 @@ describe('pdfExportService', () => {
       .catch((err: unknown) => err)
     expectAppError(error, 'EXPORT_BUSY')
 
-    releaseFirst?.()
+    if (!firstDecision.release) {
+      throw new Error('首个导出任务未进入保存路径选择阶段，无法继续忙碌测试')
+    }
+    firstDecision.release()
     await first
     const second = await service.exportPdf({
       kind: 'specFile',
@@ -248,6 +366,7 @@ describe('pdfExportService', () => {
       .exportPdf({ kind: 'specFile', specId: spec.id, relativePath: 'proposal.md' })
       .catch((err: unknown) => err)
     const appError = expectAppError(error, 'EXPORT_FAILED')
+    expect(appError.message).toContain('导出 PDF 失败：')
     expect(appError.message).toContain('print failed')
     expect(readdirSync(exportDir)).toEqual([])
 
@@ -259,7 +378,7 @@ describe('pdfExportService', () => {
     expect(retry.canceled).toBe(false)
   })
 
-  it('写入或重命名失败时清理临时文件并返回 EXPORT_FAILED', async () => {
+  it('写入失败时清理临时文件并返回 EXPORT_FAILED', async () => {
     const spec = store.createSpec({ title: 'Auth', directory: specDir })
     const { service } = setupService({
       writePdfFile: async (filePath) => {
@@ -272,8 +391,53 @@ describe('pdfExportService', () => {
       .exportPdf({ kind: 'specFile', specId: spec.id, relativePath: 'proposal.md' })
       .catch((err: unknown) => err)
     const appError = expectAppError(error, 'EXPORT_FAILED')
+    expect(appError.message).toContain('导出 PDF 失败：')
     expect(appError.message).toContain('disk full')
     expect(readdirSync(exportDir)).toEqual([])
+  })
+
+  it('重命名失败时清理临时文件并返回 EXPORT_FAILED，随后可重试成功', async () => {
+    const spec = store.createSpec({ title: 'Auth', directory: specDir })
+    let renameAttempts = 0
+    const renamePdfFile = vi
+      .fn<(from: string, to: string) => Promise<void>>()
+      .mockImplementation(async (from, to) => {
+        renameAttempts += 1
+        if (renameAttempts === 1) throw new Error('rename failed')
+        await renameFile(from, to)
+      })
+    const { service } = setupService({ renamePdfFile })
+
+    const error = await service
+      .exportPdf({ kind: 'specFile', specId: spec.id, relativePath: 'proposal.md' })
+      .catch((err: unknown) => err)
+    const appError = expectAppError(error, 'EXPORT_FAILED')
+    expect(appError.message).toContain('导出 PDF 失败：')
+    expect(appError.message).toContain('rename failed')
+    expect(readdirSync(exportDir)).toEqual([])
+
+    const retry = await service.exportPdf({
+      kind: 'specFile',
+      specId: spec.id,
+      relativePath: 'proposal.md'
+    })
+    expect(retry.canceled).toBe(false)
+    expect(renamePdfFile).toHaveBeenCalledTimes(2)
+  })
+
+  it('写入阶段抛出 AppErrorException 时保留原始错误码', async () => {
+    const spec = store.createSpec({ title: 'Auth', directory: specDir })
+    const { service } = setupService({
+      writePdfFile: async () => {
+        throw new AppErrorException('STORAGE', '自定义写入错误')
+      }
+    })
+
+    const error = await service
+      .exportPdf({ kind: 'specFile', specId: spec.id, relativePath: 'proposal.md' })
+      .catch((err: unknown) => err)
+    const appError = expectAppError(error, 'STORAGE')
+    expect(appError.message).toBe('自定义写入错误')
   })
 
   it('文件名清洗与页眉/页脚模板会转义动态文本', () => {

@@ -995,6 +995,14 @@ try {
         ),
       selector
     )
+  const waitPaneScrollable = (selector) =>
+    page.waitForFunction(
+      (target) => {
+        const element = document.querySelector(target)
+        return element instanceof HTMLElement && element.scrollHeight > element.clientHeight + 200
+      },
+      selector
+    )
 
   // A. 拆分默认选中右栏
   await waitHistoryCount(1)
@@ -1083,6 +1091,7 @@ try {
 
   await page.click(`[data-testid="history-item"][data-record-id="${bRecordId}"]`)
   await waitPaneRecord(rightPaneSelector)
+  await waitPaneScrollable(rightScrollSelector)
   await page.$eval(rightScrollSelector, (element) => {
     element.scrollTop = 180
   })
@@ -1167,6 +1176,7 @@ try {
   await waitPaneRecord(leftPaneSelector)
   assert.equal(await fileHighlighted('design.md'), false)
   assert.deepEqual(await selectedHistoryIds(), [aHistoryIds[0]])
+  await waitPaneScrollable(leftScrollSelector)
   await page.$eval(leftScrollSelector, (element) => {
     element.scrollTop = 150
   })

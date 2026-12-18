@@ -38,7 +38,8 @@ function recordView(recordId: string, specId: string): ReaderView {
 }
 
 function workspace(left: ReaderView, right: ReaderView = { kind: 'empty' }): ReaderState {
-  return { split: right.kind !== 'empty', activePane: 'right', left, right }
+  const split = right.kind !== 'empty'
+  return { split, activePane: split ? 'right' : 'left', left, right }
 }
 
 describe('readerWorkspaces 工作区映射', () => {
@@ -67,8 +68,8 @@ describe('readerWorkspaces 工作区映射', () => {
 
   it('updateAllWorkspaces 只在状态变化时返回新映射', () => {
     const map: WorkspaceMap = {
-      s1: workspace(fileView('s1', 'a.md')),
-      s2: workspace(fileView('s2', 'b.md'))
+      s1: workspace(fileView('s1', 'a.md'), fileView('s1', 'b.md')),
+      s2: workspace(fileView('s2', 'c.md'))
     }
     expect(updateAllWorkspaces(map, (state) => state)).toBe(map)
     const next = updateAllWorkspaces(map, (state, specId) =>

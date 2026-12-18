@@ -722,10 +722,10 @@ export default function App(): React.JSX.Element {
       showToast('error', result.error.message)
       return
     }
-    workspacesRef.current = removeWorkspace(workspacesRef.current, target.id)
-    commitExportingBySpec(removeSpecExporting(exportingBySpecRef.current, target.id))
     clearSpecUnread(target.id)
     const remaining = await refreshSpecs()
+    workspacesRef.current = removeWorkspace(workspacesRef.current, target.id)
+    commitExportingBySpec(removeSpecExporting(exportingBySpecRef.current, target.id))
     if (selectedSpecIdRef.current === target.id) {
       if (remaining && remaining.length > 0) {
         const next = remaining[0]
@@ -850,9 +850,7 @@ export default function App(): React.JSX.Element {
         const next = { ...generationsRef.current }
         delete next[specId]
         applyGenerations(next)
-        updateSpecWorkspace(specId, (state) =>
-          replaceViewEverywhere(state, liveView, { kind: 'empty' })
-        )
+        updateSpecWorkspace(specId, (state) => clearLiveViewsForSpec(state, specId))
       }
       showToast('error', result.error.message)
       return

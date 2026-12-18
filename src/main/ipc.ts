@@ -83,6 +83,7 @@ async function renderPdfInHiddenWindow(task: PdfExportTask): Promise<Buffer> {
     resolveReady = resolvePromise
     rejectReady = rejectPromise
   })
+  readyPromise.catch(() => undefined)
   const settleResolve = (): void => {
     if (settled) return
     settled = true
@@ -108,7 +109,10 @@ async function renderPdfInHiddenWindow(task: PdfExportTask): Promise<Buffer> {
     }
   })
   activePdfJob = { token, task, window: win, taskTaken: false, resolveReady: settleResolve }
-  const timeout = setTimeout(() => settleReject(new Error('导出 PDF 渲染超时')), 15_000)
+  const timeout = setTimeout(() => {
+    settleReject(new Error('导出 PDF 渲染超时'))
+    if (!win.isDestroyed()) win.destroy()
+  }, 15_000)
 
   try {
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -124,7 +128,10 @@ async function renderPdfInHiddenWindow(task: PdfExportTask): Promise<Buffer> {
     })
     win.on('closed', () => settleReject(new Error('导出窗口已关闭')))
 
-    await loadExportRoute(win, token)
+    const loadPromise = Promise.resolve().then(() => loadExportRoute(win, token))
+    loadPromise.catch(() => undefined)
+    await Promise.race([loadPromise, readyPromise])
+    await loadPromise
     await readyPromise
     return await win.webContents.printToPDF({
       pageSize: 'A4',

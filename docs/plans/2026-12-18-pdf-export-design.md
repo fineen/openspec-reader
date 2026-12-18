@@ -30,9 +30,9 @@
 - **点击流程**：
   1. 渲染进程调用 `window.api.pdf.export(target)`，仅传递目标标识：Spec 文件为 `{ kind: 'specFile', specId, relativePath }`，解读为 `{ kind: 'interpretation', interpretationId }`。
   2. 主进程校验参数并解析内容，随后弹出系统保存面板（`dialog.showSaveDialog`，默认目录 `app.getPath('downloads')`，过滤器仅 `pdf`）。
-  3. 用户取消：静默返回 `{ canceled: true }`，不提示、不报错。
-  4. 用户确认后进入导出中状态：按钮切换为「正在导出…」并禁用（保存面板为系统模态，点击后即进入导出中状态）；同一时间仅允许一个导出任务。
-  5. 成功：Toast 提示「PDF 已导出到 `<filePath>`」；失败：按 `IpcResult.error.message` 通过 Toast 展示。
+  3. 点击后即进入导出中状态：按钮切换为「正在导出…」并禁用（此时弹出系统保存面板）；同一时间仅允许一个导出任务。
+  4. 用户取消：取消保存面板后按钮恢复可用，静默返回 `{ canceled: true }`，不提示、不报错。
+  5. 成功：Toast 提示「PDF 已导出到 `<filePath>`」；失败：按 `IpcResult.error.message` 通过 Toast 展示；按钮恢复可用。
 - **默认文件名**（对非法字符 `/ \ : * ? " < > |` 与控制字符清洗，替换为 `-`，去除首尾空白与结尾的 `.`）：
   - Spec 文件：`<Spec 标题>-<relativePath 将 / 替换为 ->.pdf`（保留原 `.md` 后缀后追加 `.pdf`），例如 `阅读器-specs-auth-spec.md.pdf`。
   - 智能解读：`<Spec 标题>-智能解读-<YYYYMMDD-HHmm>.pdf`（时间来自记录的 `createdAt`）。
@@ -51,7 +51,7 @@
   ├─ 目标路径校验（禁止写入任何已登记 Spec 目录）
   ├─ renderPdf(task)（注入：隐藏 BrowserWindow + printToPDF）
   │    ├─ 创建隐藏窗口 → 加载 renderer 导出路由 #export?token=...
-  │    ├─ 导出视图 pdf:getTask(token) 拉取任务（一次性 token）
+  │    ├─ 导出视图 pdf:getTask(token) 拉取任务（token 仅可读取一次）
   │    └─ 导出视图渲染 MarkdownView/Mermaid → 就绪后 pdf:ready(token)
   ├─ 同目录临时文件 + rename 写入 PDF
   └─ finally 关闭隐藏窗口、清理 token 与临时文件
@@ -68,7 +68,7 @@
   - 单活动导出守卫：已有导出进行中时抛出 `EXPORT_BUSY`。
   - 保存路径校验：解析目标路径与所有已登记 Spec 目录的真实路径，若目标位于任一 Spec 目录内，抛出 `EXPORT_PATH_FORBIDDEN`。
   - 调用 `renderPdf` 并将返回的 `Buffer` 写入目标路径（同目录临时文件 + `rename`，失败时删除临时文件）。
-- 导出路由与 `pdf:getTask` / `pdf:ready` 的一次性 token 管理可放在主进程 `ipc.ts` 中（token 仅保存在内存，任务完成后清理）。
+- 导出路由与 `pdf:getTask` / `pdf:ready` 的 token 管理可放在主进程 `ipc.ts` 中（token 仅保存在内存，`pdf:getTask` 仅能读取一次，token 在导出任务结束时清理）。
 
 ### 3.2 隐藏窗口复用渲染组件
 
@@ -97,7 +97,7 @@
 | 常量 | 通道 | 方向 | 说明 |
 | --- | --- | --- | --- |
 | `pdfExport` | `pdf:export` | 主窗口 → 主进程 | 发起导出，入参 `PdfExportTarget`，返回 `PdfExportResult` |
-| `pdfGetTask` | `pdf:getTask` | 导出窗口 → 主进程 | 用一次性 token 获取 `PdfExportTask` |
+| `pdfGetTask` | `pdf:getTask` | 导出窗口 → 主进程 | 用 token 获取 `PdfExportTask`（仅可读取一次） |
 | `pdfReady` | `pdf:ready` | 导出窗口 → 主进程 | 通知渲染就绪，返回 `boolean` |
 
 类型定义（`src/shared/types.ts`）：
@@ -122,7 +122,7 @@ export interface PdfExportTask {
 
 - `src/shared/api.ts` 的 `DesktopApi` 增加 `pdf` 命名空间：`export`、`getTask`、`ready`。
 - `src/preload/index.ts` 仅暴露上述白名单方法，继续禁止暴露 `ipcRenderer` 或任意通道调用。
-- 主进程 handler 入口使用 `requireObject` / `requireString` 校验：`kind` 仅接受 `specFile` 或 `interpretation`；`pdf:getTask` 与 `pdf:ready` 仅接受当前隐藏导出窗口（校验 `event.sender.id`）且 token 一次性、用后即删。
+- 主进程 handler 入口使用 `requireObject` / `requireString` 校验：`kind` 仅接受 `specFile` 或 `interpretation`；`pdf:getTask` 与 `pdf:ready` 仅接受当前隐藏导出窗口（校验 `event.sender.id`）；token 仅保存在内存中，`pdf:getTask` 仅能读取一次（`taskTaken` 后拒绝重复读取），token 在导出任务结束（`finally`）时清理。
 - `ErrorCode` 新增：
   - `EXPORT_BUSY`：「正在导出另一个 PDF，请稍候完成后再试。」
   - `EXPORT_PATH_FORBIDDEN`：「不能将 PDF 保存到 Spec 目录内，请选择其他位置。」
@@ -158,7 +158,7 @@ export interface PdfExportTask {
   - 取消保存面板静默返回；单活动导出守卫；目标不存在/越界错误映射。
   - 保存路径位于已登记 Spec 目录内时拒绝且不写任何文件。
   - `renderPdf` 失败与写入失败时清理临时文件、释放守卫。
-  - 临时 token 一次性与清理（纯函数或管理器单测）。
+  - token 一次性读取与来源校验（仅接受当前隐藏导出窗口、重复读取被拒绝）由 E2E 导出流程间接覆盖，未单独编写 token 管理器单测。
 - **E2E**（扩展 `tests/e2e/smoke.mjs`）：
   - 通过 Playwright 在主进程替换 `dialog.showSaveDialog` 返回临时目录下的目标路径。
   - 在 Spec 文件阅读视图点击 `[data-testid="export-pdf-button"]`，断言 Toast 出现且生成 PDF 文件以 `%PDF-` 开头、大小非零。

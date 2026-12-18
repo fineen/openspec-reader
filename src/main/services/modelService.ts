@@ -33,11 +33,11 @@ export interface ModelServiceDeps {
 
 export interface ModelService {
   list(): ModelListResult
-  save(input: ModelConfigInput): ModelListResult
+  save(input: ModelConfigInput): Promise<ModelListResult>
   remove(id: string): ModelListResult
   setSelected(id: string | null): ModelListResult
   test(input: ModelConfigInput): Promise<ConnectionTestResult>
-  resolve(id: string): ResolvedModel
+  resolve(id: string): Promise<ResolvedModel>
 }
 
 interface NormalizedModelFields {
@@ -105,7 +105,7 @@ export function createModelService(deps: ModelServiceDeps): ModelService {
     return { models: raw.map(toPublic), selectedModelId }
   }
 
-  function save(input: ModelConfigInput): ModelListResult {
+  async function save(input: ModelConfigInput): Promise<ModelListResult> {
     const fields = normalizeFields(input)
     const apiKey = (input.apiKey ?? '').trim()
 
@@ -122,14 +122,14 @@ export function createModelService(deps: ModelServiceDeps): ModelService {
         apiKeyEncrypted?: string
       } = { ...fields }
       if (apiKey) {
-        patch.apiKeyEncrypted = secrets.encrypt(apiKey)
+        patch.apiKeyEncrypted = await secrets.encrypt(apiKey)
       }
       store.updateModel(input.id, patch)
     } else {
       if (!apiKey) throw new AppErrorException('VALIDATION', '请填写 API Key')
       store.createModel({
         ...fields,
-        apiKeyEncrypted: secrets.encrypt(apiKey)
+        apiKeyEncrypted: await secrets.encrypt(apiKey)
       })
     }
     return list()
@@ -156,12 +156,12 @@ export function createModelService(deps: ModelServiceDeps): ModelService {
     return list()
   }
 
-  function resolve(id: string): ResolvedModel {
+  async function resolve(id: string): Promise<ResolvedModel> {
     const raw = store.getModelRaw(id)
     if (!raw) {
       throw new AppErrorException('NOT_FOUND', '未找到所选的模型配置，请重新选择或添加模型配置。')
     }
-    const apiKey = secrets.decrypt(raw.apiKeyEncrypted)
+    const apiKey = await secrets.decrypt(raw.apiKeyEncrypted)
     return {
       id: raw.id,
       name: raw.name,
@@ -181,7 +181,7 @@ export function createModelService(deps: ModelServiceDeps): ModelService {
         if (!existing) {
           throw new AppErrorException('NOT_FOUND', '未找到要测试的模型配置，请先保存配置或重新填写 API Key')
         }
-        apiKey = secrets.decrypt(existing.apiKeyEncrypted)
+        apiKey = await secrets.decrypt(existing.apiKeyEncrypted)
       } else {
         throw new AppErrorException('VALIDATION', '请填写 API Key 后再测试连接')
       }

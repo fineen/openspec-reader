@@ -18,9 +18,9 @@ let tester: ReturnType<typeof vi.fn<ConnectionTester>>
 let service: ModelService
 
 const fakeBackend: SafeStorageBackend = {
-  isEncryptionAvailable: () => true,
-  encryptString: (plain: string) => Buffer.from(`enc:${plain}`, 'utf8'),
-  decryptString: (encrypted: Buffer) => {
+  isEncryptionAvailable: async () => true,
+  encryptString: async (plain: string) => Buffer.from(`enc:${plain}`, 'utf8'),
+  decryptString: async (encrypted: Buffer) => {
     const text = encrypted.toString('utf8')
     if (!text.startsWith('enc:')) throw new Error('bad cipher')
     return text.slice(4)
@@ -40,7 +40,10 @@ function baseInput(overrides: Partial<ModelConfigInput> = {}): ModelConfigInput 
   }
 }
 
-async function expectError(fn: () => unknown | Promise<unknown>, code: string): Promise<AppErrorException> {
+async function expectError(
+  fn: () => unknown | Promise<unknown>,
+  code: string
+): Promise<AppErrorException> {
   let caught: unknown
   try {
     await fn()
@@ -90,8 +93,8 @@ describe('模型服务', () => {
     )
   })
 
-  it('新建配置后默认选中第一个并持久化，公开数据不含密文', () => {
-    const result = service.save(baseInput())
+  it('新建配置后默认选中第一个并持久化，公开数据不含密文', async () => {
+    const result = await service.save(baseInput())
     expect(result.models).toHaveLength(1)
     expect(result.selectedModelId).toBe('model-1')
     expect(store.getSelectedModelId()).toBe('model-1')
@@ -108,14 +111,21 @@ describe('模型服务', () => {
     expect(JSON.stringify(result)).not.toContain('sk-deepseek-001')
     expect(store.getModelRaw('model-1')?.apiKeyEncrypted?.startsWith('enc:')).toBe(true)
 
-    const second = service.save(baseInput({ name: '智谱备用', provider: 'zhipu', baseUrl: 'https://open.bigmodel.cn/api/paas/v4/', model: 'glm-5.4' }))
+    const second = await service.save(
+      baseInput({
+        name: '智谱备用',
+        provider: 'zhipu',
+        baseUrl: 'https://open.bigmodel.cn/api/paas/v4/',
+        model: 'glm-5.4'
+      })
+    )
     expect(second.models).toHaveLength(2)
     expect(second.selectedModelId).toBe('model-1')
   })
 
-  it('切换选择会持久化，删除选中配置后回退到第一个可用配置', () => {
-    service.save(baseInput())
-    service.save(baseInput({ name: '第二个' }))
+  it('切换选择会持久化，删除选中配置后回退到第一个可用配置', async () => {
+    await service.save(baseInput())
+    await service.save(baseInput({ name: '第二个' }))
 
     expect(service.setSelected('model-2').selectedModelId).toBe('model-2')
     expect(store.getSelectedModelId()).toBe('model-2')
@@ -136,39 +146,39 @@ describe('模型服务', () => {
     await expectError(() => service.setSelected('missing'), 'NOT_FOUND')
   })
 
-  it('上次选中的配置已失效时回退到第一个', () => {
-    service.save(baseInput())
-    service.save(baseInput({ name: '第二个' }))
+  it('上次选中的配置已失效时回退到第一个', async () => {
+    await service.save(baseInput())
+    await service.save(baseInput({ name: '第二个' }))
     store.setSelectedModelId('ghost-model')
     const result = service.list()
     expect(result.selectedModelId).toBe('model-1')
     expect(store.getSelectedModelId()).toBe('model-1')
   })
 
-  it('setSelected(null) 回退到第一个配置', () => {
-    service.save(baseInput())
-    service.save(baseInput({ name: '第二个' }))
+  it('setSelected(null) 回退到第一个配置', async () => {
+    await service.save(baseInput())
+    await service.save(baseInput({ name: '第二个' }))
     service.setSelected('model-2')
     expect(service.setSelected(null).selectedModelId).toBe('model-1')
   })
 
   it('编辑时 API Key 留空沿用旧密文，填写新值则替换', async () => {
-    service.save(baseInput())
+    await service.save(baseInput())
     const oldCipher = store.getModelRaw('model-1')?.apiKeyEncrypted
 
-    service.save(baseInput({ id: 'model-1', name: '改名', apiKey: '' }))
+    await service.save(baseInput({ id: 'model-1', name: '改名', apiKey: '' }))
     expect(store.getModelRaw('model-1')).toMatchObject({ name: '改名', apiKeyEncrypted: oldCipher })
-    expect(service.resolve('model-1').apiKey).toBe('sk-deepseek-001')
+    expect((await service.resolve('model-1')).apiKey).toBe('sk-deepseek-001')
 
-    service.save(baseInput({ id: 'model-1', apiKey: 'sk-new-002' }))
+    await service.save(baseInput({ id: 'model-1', apiKey: 'sk-new-002' }))
     expect(store.getModelRaw('model-1')?.apiKeyEncrypted).not.toBe(oldCipher)
-    expect(service.resolve('model-1').apiKey).toBe('sk-new-002')
+    expect((await service.resolve('model-1')).apiKey).toBe('sk-new-002')
     await expectError(() => service.save(baseInput({ id: 'missing' })), 'NOT_FOUND')
   })
 
   it('resolve 返回明文密钥并校验错误', async () => {
-    service.save(baseInput())
-    expect(service.resolve('model-1')).toEqual({
+    await service.save(baseInput())
+    expect(await service.resolve('model-1')).toEqual({
       id: 'model-1',
       name: 'DeepSeek 主力',
       provider: 'deepseek',
@@ -187,10 +197,7 @@ describe('模型服务', () => {
   })
 
   it('测试连接：新配置可使用表单中的密钥，编辑时未填密钥则用已存密钥', async () => {
-    await expectError(
-      () => service.test(baseInput({ apiKey: '' })),
-      'VALIDATION'
-    )
+    await expectError(() => service.test(baseInput({ apiKey: '' })), 'VALIDATION')
 
     const result = await service.test(baseInput({ apiKey: 'sk-form-key' }))
     expect(result).toEqual({ latencyMs: 123, reply: 'OK' })
@@ -201,7 +208,7 @@ describe('模型服务', () => {
       provider: 'deepseek'
     })
 
-    service.save(baseInput({ apiKey: 'sk-stored-key' }))
+    await service.save(baseInput({ apiKey: 'sk-stored-key' }))
     await service.test(baseInput({ id: 'model-1', apiKey: '' }))
     expect(tester).toHaveBeenLastCalledWith(
       expect.objectContaining({ apiKey: 'sk-stored-key', model: 'deepseek-flash' })

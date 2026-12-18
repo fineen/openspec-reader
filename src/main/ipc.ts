@@ -49,9 +49,9 @@ export function createServices(): AppServices {
   const store = createStore({ dataDir })
 
   const backend: SafeStorageBackend = {
-    isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
-    encryptString: (plain) => safeStorage.encryptString(plain),
-    decryptString: (encrypted) => safeStorage.decryptString(encrypted)
+    isEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
+    encryptString: (plain) => safeStorage.encryptStringAsync(plain),
+    decryptString: async (encrypted) => (await safeStorage.decryptStringAsync(encrypted)).result
   }
   const secrets = createSecretStore(backend)
 
@@ -177,7 +177,7 @@ export function registerIpcHandlers(services: AppServices): void {
 
   handle(IPC.modelsList, (): ModelListResult => models.list())
 
-  handle(IPC.modelsSave, (_event, rawInput): ModelListResult => {
+  handle(IPC.modelsSave, async (_event, rawInput): Promise<ModelListResult> => {
     const input = requireObject(rawInput, 'input') as unknown as ModelConfigInput
     return models.save(input)
   })

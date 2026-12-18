@@ -44,7 +44,7 @@ function makeService(
   serviceId = 0
   return createInterpretationService({
     store,
-    resolveModel: (id) => {
+    resolveModel: async (id) => {
       if (id !== model.id) throw new AppErrorException('NOT_FOUND', '未找到所选的模型配置')
       return model
     },

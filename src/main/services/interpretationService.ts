@@ -22,7 +22,7 @@ export interface InterpretationEmitter {
 
 export interface InterpretationServiceDeps {
   store: DataStore
-  resolveModel: (id: string) => ResolvedModel
+  resolveModel: (id: string) => Promise<ResolvedModel>
   streamChat: (options: StreamChatOptions) => Promise<StreamChatResult>
   emit: InterpretationEmitter
   now?: () => Date
@@ -70,7 +70,7 @@ export function createInterpretationService(
     if (!spec) {
       throw new AppErrorException('NOT_FOUND', '未找到当前选中的 Spec，请重新选择。')
     }
-    const model = deps.resolveModel(input.modelConfigId)
+    const model = await deps.resolveModel(input.modelConfigId)
 
     const requestId = generateId()
     const controller = new AbortController()

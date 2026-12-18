@@ -452,6 +452,75 @@ try {
     (raw) => JSON.parse(raw).selectedModelId === firstModel.id
   )
 
+  console.log('4.1 提示词配置：只读查看内置提示词')
+  await page.click('[data-testid="open-prompt-config"]')
+  const promptDialog = page.locator('[role="dialog"][aria-label="提示词配置"]')
+  await page.waitForSelector('[data-testid="prompt-item"][data-prompt-id="builtin"]')
+  assert.equal(
+    await promptDialog.locator('[data-testid="prompt-item"][data-prompt-id="builtin"] [data-testid="delete-prompt"]').count(),
+    0,
+    '内置提示词不应有删除按钮'
+  )
+  assert.equal(
+    await promptDialog.locator('[data-testid="prompt-item"][data-prompt-id="builtin"] [data-testid="edit-prompt"]').count(),
+    0,
+    '内置提示词不应有编辑按钮'
+  )
+  const builtInPromptText = (await page.textContent('[data-testid="prompt-builtin-content"]')) ?? ''
+  assert.match(builtInPromptText, /全局整合/)
+  assert.match(builtInPromptText, /不编造/)
+  assert.equal(await page.isDisabled('[data-testid="prompt-use-current"]'), true)
+  assert.equal((await page.textContent('[data-testid="prompt-use-current"]'))?.trim(), '当前使用中')
+  await promptDialog.locator('button[aria-label="关闭"]').click()
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"][aria-label="提示词配置"]'))
+
+  console.log('4.2 新增自定义提示词并设为当前，校验未保存保护')
+  await clearToasts()
+  await page.click('[data-testid="open-prompt-config"]')
+  await page.waitForSelector('[data-testid="prompt-item"][data-prompt-id="builtin"]')
+  await page.click('[data-testid="new-prompt"]')
+  await page.fill('[data-testid="prompt-title-input"]', '我的解读提示词')
+  await page.fill('[data-testid="prompt-content-input"]', 'CUSTOM_SYSTEM_PROMPT_FOR_E2E')
+  await page.click('[data-testid="save-prompt"]')
+  await waitForFilePredicate(join(dataDir, 'prompts.json'), (raw) => {
+    const prompts = JSON.parse(raw)
+    return Array.isArray(prompts) && prompts.length === 1
+  })
+  const customPrompt = readJson(join(dataDir, 'prompts.json'))[0]
+  assert.equal(customPrompt.title, '我的解读提示词')
+  assert.equal(customPrompt.content, 'CUSTOM_SYSTEM_PROMPT_FOR_E2E')
+  assert.equal(readJson(join(dataDir, 'settings.json')).selectedPromptId, null)
+  await page.waitForSelector('[data-testid="prompt-saved-tip"]')
+  assert.equal((await page.textContent('[data-testid="prompt-use-current"]'))?.trim(), '设为当前使用')
+
+  await page.fill('[data-testid="prompt-content-input"]', 'CUSTOM_SYSTEM_PROMPT_FOR_E2E_EDITED')
+  await page.click('[data-testid="prompt-item"][data-prompt-id="builtin"]')
+  await page.waitForSelector('[role="dialog"][aria-label="放弃未保存的修改"]')
+  await page
+    .locator('[role="dialog"][aria-label="放弃未保存的修改"]')
+    .getByRole('button', { name: '放弃修改', exact: true })
+    .click()
+  await page.waitForSelector('[data-testid="prompt-builtin-content"]')
+  assert.equal(readJson(join(dataDir, 'prompts.json'))[0].content, 'CUSTOM_SYSTEM_PROMPT_FOR_E2E')
+
+  await page.click(`[data-testid="prompt-item"][data-prompt-id="${customPrompt.id}"]`)
+  await page.click('[data-testid="prompt-use-current"]')
+  await waitForFilePredicate(
+    join(dataDir, 'settings.json'),
+    (raw) => JSON.parse(raw).selectedPromptId === customPrompt.id
+  )
+  await page.waitForFunction(
+    (id) =>
+      document
+        .querySelector(`[data-testid="prompt-item"][data-prompt-id="${id}"]`)
+        ?.textContent?.includes('当前'),
+    customPrompt.id
+  )
+  await page.screenshot({ path: join(screenshotDir, 'prompt-config.png') })
+  await promptDialog.locator('button[aria-label="关闭"]').click()
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"][aria-label="提示词配置"]'))
+  await clearToasts()
+
   console.log('5. 流式生成智能解读（含表格与 Mermaid）')
   delayMs = 80
   await page.click('[data-testid="generate-button"]')
@@ -500,7 +569,7 @@ try {
   for (const path of ['design.md', 'proposal.md', 'specs/access-control/spec.md', 'tasks.md']) {
     assert.ok(userPrompt.includes(`===== FILE: ${path} =====`), `上下文应包含 ${path}`)
   }
-  assert.ok(generationRequests[0].body.messages[0].content.includes('Mermaid'))
+  assert.equal(generationRequests[0].body.messages[0].content, 'CUSTOM_SYSTEM_PROMPT_FOR_E2E')
 
   const toastClosers = await page.$$('button[aria-label="关闭提示"]')
   for (const closer of toastClosers) {
@@ -524,6 +593,54 @@ try {
     const button = document.querySelector('[data-testid="export-pdf-button"]')
     return button instanceof HTMLButtonElement && !button.disabled
   })
+
+  console.log('5.2 编辑并删除当前自定义提示词，自动回退内置提示词')
+  await clearToasts()
+  await page.click('[data-testid="open-prompt-config"]')
+  await page.waitForSelector('[data-testid="prompt-title-input"]')
+  assert.equal(await page.inputValue('[data-testid="prompt-title-input"]'), '我的解读提示词')
+  await page.fill('[data-testid="prompt-content-input"]', 'CUSTOM_SYSTEM_PROMPT_FOR_E2E_V2')
+  await page.click('[data-testid="save-prompt"]')
+  await waitForFilePredicate(
+    join(dataDir, 'prompts.json'),
+    (raw) => JSON.parse(raw)[0]?.content === 'CUSTOM_SYSTEM_PROMPT_FOR_E2E_V2'
+  )
+  assert.equal(readJson(join(dataDir, 'settings.json')).selectedPromptId, customPrompt.id)
+  const customPromptItem = page.locator(
+    `[data-testid="prompt-item"][data-prompt-id="${customPrompt.id}"]`
+  )
+  await customPromptItem.hover()
+  await customPromptItem.locator('[data-testid="delete-prompt"]').click()
+  await page.waitForFunction(() =>
+    document
+      .querySelector('[role="dialog"][aria-label="删除提示词"]')
+      ?.textContent?.includes('自动回退')
+  )
+  await page
+    .locator('[role="dialog"][aria-label="删除提示词"]')
+    .getByRole('button', { name: '删除', exact: true })
+    .click()
+  await waitForFilePredicate(join(dataDir, 'prompts.json'), (raw) => JSON.parse(raw).length === 0)
+  assert.equal(readJson(join(dataDir, 'settings.json')).selectedPromptId, null)
+  await page.waitForSelector('[data-testid="prompt-builtin-content"]')
+  await page.waitForFunction(() => {
+    const button = document.querySelector('[data-testid="prompt-use-current"]')
+    return (
+      button instanceof HTMLButtonElement &&
+      button.disabled &&
+      button.textContent?.trim() === '当前使用中'
+    )
+  })
+  await promptDialog.locator('button[aria-label="关闭"]').click()
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"][aria-label="提示词配置"]'))
+
+  await page.click('[data-testid="open-prompt-config"]')
+  await page.waitForSelector('[data-testid="prompt-builtin-content"]')
+  assert.equal(await page.isDisabled('[data-testid="prompt-use-current"]'), true)
+  assert.equal(await page.$$eval('[data-testid="prompt-item"]', (items) => items.length), 1)
+  await promptDialog.locator('button[aria-label="关闭"]').click()
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"][aria-label="提示词配置"]'))
+  await clearToasts()
 
   console.log('6. 停止生成：不产生记录且按钮恢复')
   delayMs = 450
@@ -570,6 +687,17 @@ try {
     items.map((item) => item.getAttribute('data-record-id'))
   )
   assert.equal(historyIds[0], secondRecordId)
+  const streamRequestsAfterFallback = requests.filter((item) => item.body.stream === true)
+  const fallbackRequest = streamRequestsAfterFallback[streamRequestsAfterFallback.length - 1]
+  assert.ok(
+    typeof fallbackRequest.body.messages?.[0]?.content === 'string' &&
+      fallbackRequest.body.messages[0].content.includes('软件架构师'),
+    '删除当前自定义提示词后应回退使用内置系统提示词'
+  )
+  assert.notEqual(
+    fallbackRequest.body.messages?.[0]?.content,
+    'CUSTOM_SYSTEM_PROMPT_FOR_E2E_V2'
+  )
 
   console.log('8. 删除解读记录并校验本地文件同步清除')
   const targetItem = page.locator(

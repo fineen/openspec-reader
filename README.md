@@ -2,7 +2,7 @@
 
 > 把 OpenSpec 规范文档整合成人类一眼就能看懂的 AI 中文解读报告。
 
-OpenSpec 生成的 `proposal.md`、`specs/**/spec.md`、`design.md`、`tasks.md` 等文档是写给 AI 编码智能体看的“行为契约”，人类直接阅读往往晦涩。**OpenSpec智能解读** 是一款 macOS 桌面应用：读取指定 Spec 目录下的全部 Markdown，调用任意 OpenAI Chat Completions 兼容大模型，流式生成整合、通俗、可视化的中文解读报告，并在应用内管理 Spec、模型配置与历史解读。
+OpenSpec 生成的 `proposal.md`、`specs/**/spec.md`、`design.md`、`tasks.md` 等文档是写给 AI 编码智能体看的“行为契约”，人类直接阅读往往晦涩。**OpenSpec智能解读** 是一款 macOS 桌面应用：读取指定 Spec 目录下的全部 Markdown，调用任意 OpenAI Chat Completions 兼容大模型，流式生成整合、通俗、可视化的中文解读报告，并在应用内管理 Spec、模型配置、系统提示词与历史解读。
 
 应用**只读**原始 Spec 目录，绝不编辑、重命名或删除其中的任何文件。
 
@@ -15,18 +15,19 @@ OpenSpec 生成的 `proposal.md`、`specs/**/spec.md`、`design.md`、`tasks.md`
 - **三栏可拖拽布局**：左侧 Spec 列表；中栏上方 Markdown 文件列表、下方解读历史；右侧阅读区。分栏宽度与中栏上下比例可拖拽并持久化。
 - **Spec 管理与自动打开**：添加、编辑、删除 Spec；支持原生目录选择；中栏按相对路径排序展示全部 `.md` / `.markdown` 文件并支持只读原文预览。选择 Spec 时自动打开阅读区：正在生成则展示实时内容，其次打开最新一条智能解读，其次打开排序第一个 Spec 文件，均无则显示欢迎空状态。
 - **模型配置管理**：内置 DeepSeek、智谱 GLM、OpenCode Go 与自定义 OpenAI Compatible 四种 Provider 预设；支持新增、编辑、删除、测试连接；API Key 以密码框输入且不回显已存密钥；默认选中第一个配置，切换选择会持久化，选中项被删除时自动回退到第一个可用配置。
+- **系统提示词配置**：可只读查看应用提供的内置系统提示词；支持新增、编辑、删除多个自定义系统提示词（标题 + 内容），并全局单选一个当前使用项。选中自定义提示词后完全替换内置提示词；删除当前使用的自定义提示词时自动回退到内置提示词。
 - **流式智能解读**：按 Spec 独立生成，单个 Spec 同时仅允许一个生成；不同 Spec 可并行生成、互不干扰。生成中仅该 Spec 禁用「智能解读」并提供「停止生成」，停止只取消当前 Spec；后台 Spec 完成时在列表项显示会话内未读圆点，选中后清除。失败、超时、空响应或手动停止均**不会**产生记录或残留文件；每次成功生成都是全新记录，不覆盖旧记录。
 - **解读历史**：按时间倒序展示，每条记录显示生成时间与模型名称；阅读区顶部高亮**模型名称**与**生成时间**；删除记录时同步清除本地对应的 `.md` 文件。
 - **高质量阅读区**：GFM 表格、任务列表、代码高亮、Mermaid 图表渲染；Mermaid 渲染失败时回退展示源码并提示；流式生成中实时渲染。
 - **导出 PDF**：阅读区可将当前正在查看的 Spec 文档或单条智能解读导出为 PDF（系统保存面板选择位置，含页眉元信息与页码，保留表格、代码高亮与 Mermaid 矢量图）。
-- **内置中文 System Prompt**：强制要求全局整合、口语化表达、新旧行为对照表（重点标注 MODIFIED / REMOVED）、架构师视角 + Mermaid、字段/接口/配置变更清单、用户故事与验收清单、3～5 条风险与待确认决策点。
+- **内置中文 System Prompt**：强制要求全局整合、口语化表达、新旧行为对照表（重点标注 MODIFIED / REMOVED）、架构师视角 + Mermaid、字段/接口/配置变更清单、用户故事与验收清单、3～5 条风险与待确认决策点；可在「提示词配置」中改用自定义系统提示词完整替换它。
 - **本地安全存储**：所有应用数据只写入 `userData` 目录（唯一例外是用户经系统保存面板明确选择的 PDF 导出路径，且拒绝写入任何已登记 Spec 目录）；API Key 优先使用系统密钥链（Electron `safeStorage` 异步加密）保存，不向渲染进程回传明文。
 
 ## 界面截图
 
-| 模型配置与测试连接 | 添加 Spec |
-| --- | --- |
-| ![模型配置弹窗](docs/screenshots/model-config.png) | ![添加 Spec 弹窗](docs/screenshots/spec-form.png) |
+| 模型配置与测试连接 | 添加 Spec | 提示词配置 |
+| --- | --- | --- |
+| ![模型配置弹窗](docs/screenshots/model-config.png) | ![添加 Spec 弹窗](docs/screenshots/spec-form.png) | ![提示词配置弹窗](docs/screenshots/prompt-config.png) |
 
 | 删除解读二次确认 | 主界面（Mermaid 流程图） |
 | --- | --- |
@@ -75,9 +76,9 @@ npm run start        # 预览构建产物
 
 ```bash
 npm run typecheck    # 主进程/Node 侧与渲染进程两侧 TypeScript 检查
-npm test             # Vitest 单元与集成测试（12 个测试文件，107 个用例）
+npm test             # Vitest 单元与集成测试（13 个测试文件，125 个用例）
 npm run build        # 构建
-npm run test:e2e     # Playwright Electron 冒烟测试（含多 Spec 并发生成场景，约 22 秒）
+npm run test:e2e     # Playwright Electron 冒烟测试（含提示词配置与多 Spec 并发生成场景，约 30 秒）
 ```
 
 E2E 冒烟测试会启动真实 Electron 窗口，并内置了一个本地 Mock OpenAI 兼容 SSE 服务与临时 `userData` 目录，无需真实 API Key。测试脚本覆盖：
@@ -87,8 +88,11 @@ E2E 冒烟测试会启动真实 Electron 窗口，并内置了一个本地 Mock 
    - 2.1 导出当前 Spec 文档为 PDF（校验 Toast 提示、PDF 文件头 `%PDF-` 与非空大小、按钮恢复可用）
 3. 添加模型配置并测试连接
 4. 添加第二个配置，验证模型选择持久化与删除回退
-5. 流式生成解读（校验流式推送、按钮禁用/恢复、表格与 Mermaid 渲染、模型名称/生成时间高亮、落盘内容、System Prompt 与全部文件上下文）
+   - 4.1 提示词配置：只读查看内置提示词，确认无编辑/删除入口且默认选中
+   - 4.2 新增自定义提示词为当前使用项，验证「保存」不改变选中、未保存修改确认与选择持久化
+5. 流式生成解读（校验流式推送、按钮禁用/恢复、表格与 Mermaid 渲染、模型名称/生成时间高亮、落盘内容、自定义 System Prompt 完整替换内置提示词与全部文件上下文）
    - 5.1 导出当前智能解读为 PDF（校验 Toast 提示、PDF 文件头 `%PDF-` 与非空大小、按钮恢复可用）
+   - 5.2 编辑并删除当前自定义提示词：确认回退提示、`settings.json` 置空、界面自动回退内置提示词，后续生成使用内置提示词
 6. 停止生成：不产生记录、不残留文件、按钮恢复可点击
 7. 再次生成新解读：不覆盖旧记录
 8. 删除解读记录：索引与本地 `.md` 文件同步清除并回到欢迎空状态
@@ -99,7 +103,7 @@ E2E 冒烟测试会启动真实 Electron 窗口，并内置了一个本地 Mock 
    - 9.4 后台完成：不弹成功 Toast，Spec 列表项出现未读圆点；选中后清除未读并自动打开最新解读
 10. 校验全部原始 Spec 目录完全未被修改、控制台无报错
 
-测试还会校验空状态与生成中不显示「导出 PDF」按钮；除主窗口外，导出 PDF 使用的隐藏窗口控制台错误同样会被收集并在步骤 9 断言为空。
+测试还会校验空状态与生成中不显示「导出 PDF」按钮；除主窗口外，导出 PDF 使用的隐藏窗口控制台错误同样会被收集并在第 10 步断言为空。
 
 > E2E 脚本启动 Electron 时附加了 `--no-sandbox --disable-gpu` 测试参数，用于兼容受限制的沙箱/CI 环境（嵌套 Chromium 沙箱在这些环境中可能无法初始化）。应用自身的 `webPreferences`（`contextIsolation`、`sandbox`、`nodeIntegration: false`）保持不变。
 >
@@ -168,6 +172,18 @@ npm run icons
 - 新增配置必须填写 API Key；编辑配置时留空表示沿用已保存密钥，填写则替换。已保存的 API Key 不会回显到界面，也不会返回给渲染进程。
 - 顶栏模型下拉选择器默认选中第一个配置；切换后写入 `settings.json`。若上次选中的配置被删除或已不存在，会自动回退到第一个可用配置；没有任何配置时禁用「智能解读」并引导前往配置。
 
+### 系统提示词配置
+
+点击顶栏「提示词配置」打开弹窗（位于「模型配置」右侧），左侧列出应用提供的内置提示词与自定义提示词，右侧查看或编辑：
+
+- **内置提示词**：只读展示完整内容，不可编辑或删除；默认选中内置提示词。
+- **自定义提示词**：可新增多个，每条包含标题（最多 60 字）与提示词内容（最多 20000 字）；支持编辑与删除。
+- **当前使用**：全局只保存一个当前使用项（`settings.json.selectedPromptId`，为 `null` 时使用内置）。点击右上角「设为当前使用」生效；对正在编辑的自定义提示词会先保存再设为当前。「保存」按钮只保存内容，不改变当前选中。
+- **完全替换**：选中自定义提示词后，模型只收到该提示词作为 system 消息，不再拼接内置提示词。
+- **删除回退**：删除当前使用的自定义提示词后，自动回退选中应用提供的内置提示词；删除非当前项不影响当前选中。
+- **生成快照**：每次点击「智能解读」时读取当时的当前提示词；生成过程中再修改、删除或切换提示词，不影响已发起的请求。
+- 表单有未保存修改时，切换列表项、点击「新增提示词」或关闭弹窗会先确认是否放弃修改。
+
 ### 生成与停止解读
 
 - 选中 Spec 与模型后，点击中栏紫色的「智能解读」按钮开始流式生成；生成期间仅该 Spec 禁用「智能解读」并显示「停止生成」，其他 Spec 仍可各自开始生成，互不阻塞。
@@ -192,7 +208,7 @@ npm run icons
 
 ## 内置 System Prompt
 
-`src/shared/prompt.ts` 内置中文解读提示词，强制模型输出以下结构：
+`src/shared/prompt.ts` 内置中文解读提示词（可在「提示词配置」中只读查看），默认选中时强制模型输出以下结构；若改选自定义提示词，内置提示词不再发送，由自定义提示词完整替代：
 
 1. 标题 + 「一句话看懂」摘要
 2. 这次改动到底在做什么（背景、动机、目标）
@@ -214,13 +230,15 @@ npm run icons
 ~/Library/Application Support/OpenSpec智能解读/data/
 ├── specs.json                    # Spec[]
 ├── models.json                   # ModelConfig[]（API Key 为密文或本地编码）
-├── settings.json                 # { selectedModelId: string | null }
+├── prompts.json                  # 自定义系统提示词（内置提示词不落盘）
+├── settings.json                 # { selectedModelId: string | null; selectedPromptId: string | null }
 └── interpretations/
     ├── index.json                # InterpretationRecord[]（不含正文，按时间倒序）
     └── files/<id>.md             # 每条解读的 Markdown 正文
 ```
 
 - JSON 写入均采用「写临时文件 → rename」的原子替换；文件缺失按空初始值处理，损坏 JSON 报错而非静默覆盖。
+- `settings.json` 中的 `selectedPromptId` 为 `null` 表示使用内置提示词；若指向已删除或不存在的自定义项，读取时自动回退内置并写回 `null`。模型选择与提示词选择写入时合并字段，互不覆盖。
 - 可通过环境变量 `OPENSPEC_READER_USER_DATA` 覆盖 `userData` 目录（E2E 与便携/测试场景使用）：
 
   ```bash
@@ -263,7 +281,7 @@ openspec_reader/
 │   │   ├── ipc.ts                # IPC 通道常量
 │   │   ├── api.ts                # window.api 的类型定义 DesktopApi
 │   │   ├── providers.ts          # Provider 预设
-│   │   └── prompt.ts             # 内置 System Prompt 与上下文拼接
+│   │   └── prompt.ts             # 内置 System Prompt、提示词元信息与上下文拼接
 │   ├── main/
 │   │   ├── index.ts              # 生命周期、窗口、Dock 图标、CSP、外链策略
 │   │   ├── ipc.ts                # IPC Handler 注册与 Service 组装
@@ -274,6 +292,7 @@ openspec_reader/
 │   │       ├── sse.ts            # SSE 流解析
 │   │       ├── llmClient.ts      # OpenAI 兼容流式客户端、测试连接、超时与错误映射
 │   │       ├── modelService.ts   # 模型配置 CRUD、选中项记忆与回退、连接测试
+│   │       ├── promptService.ts  # 自定义提示词 CRUD、全局单选、回退与读取
 │   │       ├── interpretationService.ts  # 按 Spec 隔离的并发请求守卫、流式推送、成功落盘
 │   │       ├── pdfExportService.ts       # PDF 导出任务解析、路径校验、原子写入与页眉页脚模板
 │   │       └── errors.ts         # AppErrorException 与错误归一化
@@ -287,7 +306,8 @@ openspec_reader/
 │           ├── lib/format.ts
 │           └── components/       # TopBar、SpecSidebar、FilesPanel、InterpretationsPanel、
 │                                 # ReaderPane、MarkdownView、MermaidDiagram、ExportView、
-│                                 # Modal、SpecFormDialog、ModelConfigDialog、ConfirmDialog、Toast 等
+│                                 # Modal、SpecFormDialog、ModelConfigDialog、PromptConfigDialog、
+│                                 # ConfirmDialog、Toast 等
 └── tests/
     ├── shared/                   # prompt / providers
     ├── main/                     # store / specScanner / secretStore / sse / llmClient / 服务
@@ -330,13 +350,13 @@ export ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-b
 
 ## 验证记录
 
-Spec 自动打开与按 Spec 独立生成功能交付实际执行并通过：
+系统提示词配置功能交付实际执行并通过（同时回归原有功能）：
 
 - `npm run typecheck`：通过
-- `npm test`：12 个测试文件、107 个用例全部通过（含解读服务并发/取消/dispose 用例与 `tests/renderer/autoOpen.test.ts`）
+- `npm test`：13 个测试文件、125 个用例全部通过（含新增 `tests/main/promptService.test.ts` 与更新后的 store、prompt、interpretationService 用例）
 - `npm run build`：构建成功
-- `npm run test:e2e`：全部步骤（含 9.1～9.4 多 Spec 场景与第 10 步快照校验）通过（真实 Electron 窗口 + 本地 Mock SSE 服务）
-- 上一轮 PDF 导出交付已通过 `npm run dist:mac` 验证打包产物；本次未改动打包配置，未重新执行
+- `npm run test:e2e`：全部步骤通过，含 4.1/4.2 提示词配置、5.2 删除当前提示词回退内置、自定义/内置 System Prompt 请求断言、多 Spec 场景与第 10 步快照校验（真实 Electron 窗口 + 本地 Mock SSE 服务）
+- 本次未改动打包配置，未重新执行 `npm run dist:mac`；上一轮 PDF 导出交付已通过打包验证
 - 未使用真实大模型 API Key 进行联调（E2E 使用本地 Mock 服务），Provider 真实服务连通性请以「测试连接」结果为准
 
 ## 相关文档
@@ -347,4 +367,6 @@ Spec 自动打开与按 Spec 独立生成功能交付实际执行并通过：
 - PDF 导出实施计划：`docs/plans/2026-12-18-pdf-export.md`
 - Spec 自动打开与按 Spec 独立生成设计文档：`docs/plans/2026-12-18-spec-auto-open-per-spec-generation-design.md`
 - Spec 自动打开与按 Spec 独立生成实施计划：`docs/plans/2026-12-18-spec-auto-open-per-spec-generation.md`
+- 系统提示词配置设计文档：`docs/plans/2026-12-18-prompt-config-design.md`
+- 系统提示词配置实施计划：`docs/plans/2026-12-18-prompt-config.md`
 - 协作者与智能体规范：`AGENTS.md`

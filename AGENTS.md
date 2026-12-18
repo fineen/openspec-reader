@@ -47,6 +47,7 @@ src/
 │       ├── sse.ts
 │       ├── llmClient.ts
 │       ├── modelService.ts
+│       ├── promptService.ts     # 自定义系统提示词 CRUD、全局单选、回退与读取快照
 │       ├── interpretationService.ts
 │       └── pdfExportService.ts  # PDF 导出任务解析、路径校验、原子写入与页眉页脚模板
 ├── preload/index.ts        # contextBridge.exposeInMainWorld('api', ...)
@@ -175,5 +176,5 @@ type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: ErrorCod
 - **新增 IPC 能力**：`src/shared/ipc.ts` 加通道 → `src/shared/types.ts` / `api.ts` 定义类型 → `src/main/services/` 实现业务 → `src/main/ipc.ts` 注册 handler 并校验参数 → `src/preload/index.ts` 暴露方法 → 渲染进程调用并处理 `IpcResult` → 补单测/E2E。
 - **调整界面交互**：组件位于 `src/renderer/src/components/`，全局状态编排在 `App.tsx`；保持浅色专业文档风与现有 Tailwind 设计语言；新增交互控件记得加 `data-testid` 并补充 E2E 或单元测试。
 - **调整模型接入**：预设见 `src/shared/providers.ts`；URL 规范化、请求构造、超时与错误映射见 `src/main/services/llmClient.ts`、`sse.ts`；同步维护 `tests/main/llmClient.test.ts`、`tests/main/sse.test.ts`。
-- **调整提示词**：`src/shared/prompt.ts` 与 `tests/shared/prompt.test.ts` 同步修改。
+- **调整提示词**：`src/shared/prompt.ts` 与 `tests/shared/prompt.test.ts` 同步修改；自定义提示词的校验、选择、删除回退与读取见 `src/main/services/promptService.ts` 与 `tests/main/promptService.test.ts`，界面交互见 `src/renderer/src/components/PromptConfigDialog.tsx`，修改后同步维护单测与 E2E。
 - **调整打包 / 图标**：`electron-builder.yml`、`package.json` 的 `scripts`、`scripts/generate-icons.mjs`、`build/`；打包后检查 `release/` 与 `app.asar` 内容。

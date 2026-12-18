@@ -2,7 +2,7 @@ import type { InterpretationRecord } from '@shared/types'
 import logoUrl from '../assets/logo.svg'
 import { formatDateTime, formatDuration } from '../lib/format'
 import { MarkdownView } from './MarkdownView'
-import { ClockIcon, CpuIcon, FileTextIcon, SparklesIcon } from './icons'
+import { ClockIcon, CpuIcon, DownloadIcon, FileTextIcon, SparklesIcon } from './icons'
 
 export type ReaderView =
   | { kind: 'empty' }
@@ -20,6 +20,8 @@ interface ReaderPaneProps {
   view: ReaderView
   liveContent: string
   liveMeta: LiveMeta | null
+  exporting: boolean
+  onExportPdf: () => void
 }
 
 const GUIDE_STEPS = [
@@ -64,10 +66,14 @@ function LoadingBlock({ text }: { text: string }): React.JSX.Element {
 
 function MetaBar({
   view,
-  liveMeta
+  liveMeta,
+  exporting,
+  onExportPdf
 }: {
   view: ReaderView
   liveMeta: LiveMeta | null
+  exporting: boolean
+  onExportPdf: () => void
 }): React.JSX.Element | null {
   if (view.kind === 'empty') return null
 
@@ -86,6 +92,22 @@ function MetaBar({
           <span className="ml-auto shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500">
             只读原文
           </span>
+          {!view.loading ? (
+            <button
+              type="button"
+              data-testid="export-pdf-button"
+              disabled={exporting}
+              onClick={onExportPdf}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[12px] font-medium text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              {exporting ? (
+                <span className="h-3 w-3 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
+              ) : (
+                <DownloadIcon className="h-3.5 w-3.5" />
+              )}
+              {exporting ? '正在导出…' : '导出 PDF'}
+            </button>
+          ) : null}
         </>
       ) : null}
 
@@ -115,6 +137,22 @@ function MetaBar({
             {view.record.model} · {formatDuration(view.record.durationMs)} · {view.record.fileCount}{' '}
             个文件
           </span>
+          {!view.loading ? (
+            <button
+              type="button"
+              data-testid="export-pdf-button"
+              disabled={exporting}
+              onClick={onExportPdf}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[12px] font-medium text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              {exporting ? (
+                <span className="h-3 w-3 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
+              ) : (
+                <DownloadIcon className="h-3.5 w-3.5" />
+              )}
+              {exporting ? '正在导出…' : '导出 PDF'}
+            </button>
+          ) : null}
         </>
       ) : null}
 
@@ -140,10 +178,21 @@ function MetaBar({
   )
 }
 
-export function ReaderPane({ view, liveContent, liveMeta }: ReaderPaneProps): React.JSX.Element {
+export function ReaderPane({
+  view,
+  liveContent,
+  liveMeta,
+  exporting,
+  onExportPdf
+}: ReaderPaneProps): React.JSX.Element {
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-[#f8fafc]" aria-label="阅读区">
-      <MetaBar view={view} liveMeta={liveMeta} />
+      <MetaBar
+        view={view}
+        liveMeta={liveMeta}
+        exporting={exporting}
+        onExportPdf={onExportPdf}
+      />
       <div className="scroll-area min-h-0 flex-1 overflow-y-auto" data-testid="reader-scroll">
         {view.kind === 'empty' ? <EmptyReader /> : null}
 

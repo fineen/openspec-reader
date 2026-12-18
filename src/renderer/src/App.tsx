@@ -11,6 +11,7 @@ import type {
   InterpretationErrorEvent,
   InterpretationRecord,
   ModelListResult,
+  PdfExportTarget,
   ProviderType,
   Spec,
   SpecFile
@@ -116,6 +117,8 @@ export default function App(): React.JSX.Element {
   const [reader, setReader] = useState<ReaderView>({ kind: 'empty' })
   const readerRef = useRef<ReaderView>(reader)
   readerRef.current = reader
+  const [exporting, setExporting] = useState(false)
+  const exportingRef = useRef(false)
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
   const selectedRecordIdRef = useRef<string | null>(null)
@@ -188,6 +191,39 @@ export default function App(): React.JSX.Element {
     )
     toastTimersRef.current.set(id, timer)
   }, [])
+
+  const handleExportPdf = useCallback(async (): Promise<void> => {
+    if (exportingRef.current) return
+    const view = readerRef.current
+    if (view.kind !== 'file' && view.kind !== 'interpretation') return
+    if (view.loading) return
+
+    let target: PdfExportTarget
+    if (view.kind === 'file') {
+      const specId = selectedSpecIdRef.current
+      if (!specId) return
+      target = { kind: 'specFile', specId, relativePath: view.relativePath }
+    } else {
+      target = { kind: 'interpretation', interpretationId: view.record.id }
+    }
+
+    exportingRef.current = true
+    setExporting(true)
+    try {
+      const result = await window.api.pdf.export(target)
+      if (!result.ok) {
+        showToast('error', result.error.message)
+        return
+      }
+      if (result.data.canceled) return
+      showToast('success', `PDF 已导出到 ${result.data.filePath}`)
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : '导出 PDF 失败，请稍后重试')
+    } finally {
+      exportingRef.current = false
+      setExporting(false)
+    }
+  }, [showToast])
 
   useEffect(
     () => () => {
@@ -878,6 +914,8 @@ export default function App(): React.JSX.Element {
                 }
               : null
           }
+          exporting={exporting}
+          onExportPdf={() => void handleExportPdf()}
         />
       </div>
 

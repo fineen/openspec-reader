@@ -110,6 +110,7 @@ async function renderPdfInHiddenWindow(task: PdfExportTask): Promise<Buffer> {
   })
   activePdfJob = { token, task, window: win, taskTaken: false, resolveReady: settleResolve }
   const timeout = setTimeout(() => {
+    if (settled) return
     settleReject(new Error('导出 PDF 渲染超时'))
     if (!win.isDestroyed()) win.destroy()
   }, 15_000)
@@ -133,6 +134,7 @@ async function renderPdfInHiddenWindow(task: PdfExportTask): Promise<Buffer> {
     await Promise.race([loadPromise, readyPromise])
     await loadPromise
     await readyPromise
+    clearTimeout(timeout)
     return await win.webContents.printToPDF({
       pageSize: 'A4',
       printBackground: true,

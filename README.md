@@ -18,8 +18,9 @@ OpenSpec 生成的 `proposal.md`、`specs/**/spec.md`、`design.md`、`tasks.md`
 - **流式智能解读**：一键生成解读报告，生成中禁用「智能解读」按钮并提供「停止生成」；失败、超时、空响应或手动停止均**不会**产生记录或残留文件；每次成功生成都是全新记录，不覆盖旧记录。
 - **解读历史**：按时间倒序展示，每条记录显示生成时间与模型名称；阅读区顶部高亮**模型名称**与**生成时间**；删除记录时同步清除本地对应的 `.md` 文件。
 - **高质量阅读区**：GFM 表格、任务列表、代码高亮、Mermaid 图表渲染；Mermaid 渲染失败时回退展示源码并提示；流式生成中实时渲染。
+- **导出 PDF**：阅读区可将当前正在查看的 Spec 文档或单条智能解读导出为 PDF（系统保存面板选择位置，含页眉元信息与页码，保留表格、代码高亮与 Mermaid 矢量图）。
 - **内置中文 System Prompt**：强制要求全局整合、口语化表达、新旧行为对照表（重点标注 MODIFIED / REMOVED）、架构师视角 + Mermaid、字段/接口/配置变更清单、用户故事与验收清单、3～5 条风险与待确认决策点。
-- **本地安全存储**：所有应用数据只写入 `userData` 目录；API Key 优先使用系统密钥链（Electron `safeStorage` 异步加密）保存，不向渲染进程回传明文。
+- **本地安全存储**：所有应用数据只写入 `userData` 目录（唯一例外是用户经系统保存面板明确选择的 PDF 导出路径，且拒绝写入任何已登记 Spec 目录）；API Key 优先使用系统密钥链（Electron `safeStorage` 异步加密）保存，不向渲染进程回传明文。
 
 ## 界面截图
 
@@ -74,22 +75,26 @@ npm run start        # 预览构建产物
 
 ```bash
 npm run typecheck    # 主进程/Node 侧与渲染进程两侧 TypeScript 检查
-npm test             # Vitest 单元与集成测试（10 个文件，86 个用例）
+npm test             # Vitest 单元与集成测试（11 个测试文件，101 个用例）
 npm run build        # 构建
-npm run test:e2e     # Playwright Electron 冒烟测试（9 步全流程，约 12 秒）
+npm run test:e2e     # Playwright Electron 冒烟测试（11 步全流程，约 14 秒）
 ```
 
 E2E 冒烟测试会启动真实 Electron 窗口，并内置了一个本地 Mock OpenAI 兼容 SSE 服务与临时 `userData` 目录，无需真实 API Key。测试脚本覆盖：
 
 1. 添加 Spec 并校验文件列表排序与过滤
 2. 预览嵌套目录（`specs/access-control/spec.md`）的 Markdown 原文
+   - 2.1 导出当前 Spec 文档为 PDF（校验 Toast 提示、PDF 文件头 `%PDF-` 与非空大小、按钮恢复可用）
 3. 添加模型配置并测试连接
 4. 添加第二个配置，验证模型选择持久化与删除回退
 5. 流式生成解读（校验流式推送、按钮禁用/恢复、表格与 Mermaid 渲染、模型名称/生成时间高亮、落盘内容、System Prompt 与全部文件上下文）
+   - 5.1 导出当前智能解读为 PDF（校验 Toast 提示、PDF 文件头 `%PDF-` 与非空大小、按钮恢复可用）
 6. 停止生成：不产生记录、不残留文件、按钮恢复可点击
 7. 再次生成新解读：不覆盖旧记录
 8. 删除解读记录：索引与本地 `.md` 文件同步清除
-9. 校验原始 Spec 目录完全未被修改、渲染进程控制台无报错
+9. 校验原始 Spec 目录完全未被修改、控制台无报错
+
+测试还会校验空状态与生成中不显示「导出 PDF」按钮；除主窗口外，导出 PDF 使用的隐藏窗口控制台错误同样会被收集并在步骤 9 断言为空。
 
 > E2E 脚本启动 Electron 时附加了 `--no-sandbox --disable-gpu` 测试参数，用于兼容受限制的沙箱/CI 环境（嵌套 Chromium 沙箱在这些环境中可能无法初始化）。应用自身的 `webPreferences`（`contextIsolation`、`sandbox`、`nodeIntegration: false`）保持不变。
 >
@@ -171,6 +176,13 @@ npm run icons
 - Mermaid 语法错误或渲染失败时回退展示源码并给出提示。
 - 不启用 `rehype-raw`，原始 HTML 默认转义；外部链接仅允许 `http:` / `https:` 并通过系统浏览器打开。
 
+### 导出 PDF
+
+- 阅读区顶部在查看 Spec 文档或历史解读时显示「导出 PDF」按钮；生成中、加载中与空状态不显示。
+- 点击后通过系统保存面板选择保存位置（默认文件名按内容自动生成），确认后按钮显示「正在导出…」，成功后 Toast 提示导出路径。
+- 导出的 PDF 沿用阅读区渲染（表格、代码高亮、Mermaid 矢量图、可点击链接），页眉显示文档元信息，页脚显示页码。
+- 为保护用户资产，不能将 PDF 保存到任何已登记的 Spec 目录内；除此之外不会向 Spec 目录写入任何内容。
+
 ## 内置 System Prompt
 
 `src/shared/prompt.ts` 内置中文解读提示词，强制模型输出以下结构：
@@ -209,6 +221,7 @@ npm run icons
   ```
 
 - 删除解读时先删除对应的 `interpretations/files/<id>.md`（不存在则忽略），再从索引中移除。
+- PDF 导出是唯一例外：仅写入用户在系统保存面板中明确选择的路径，主进程会拒绝写入任何已登记 Spec 目录及其子目录；写入采用目标同目录临时文件 + rename，失败时清理临时文件。其余写操作仍只发生在 `userData` 下。
 
 ### API Key 保护
 
@@ -255,6 +268,7 @@ openspec_reader/
 │   │       ├── llmClient.ts      # OpenAI 兼容流式客户端、测试连接、超时与错误映射
 │   │       ├── modelService.ts   # 模型配置 CRUD、选中项记忆与回退、连接测试
 │   │       ├── interpretationService.ts  # 单活动请求守卫、流式推送、成功落盘
+│   │       ├── pdfExportService.ts       # PDF 导出任务解析、路径校验、原子写入与页眉页脚模板
 │   │       └── errors.ts         # AppErrorException 与错误归一化
 │   ├── preload/index.ts          # contextBridge 暴露类型安全 window.api
 │   └── renderer/
@@ -264,8 +278,8 @@ openspec_reader/
 │           ├── assets/logo.svg
 │           ├── lib/format.ts
 │           └── components/       # TopBar、SpecSidebar、FilesPanel、InterpretationsPanel、
-│                                 # ReaderPane、MarkdownView、MermaidDiagram、Modal、
-│                                 # SpecFormDialog、ModelConfigDialog、ConfirmDialog、Toast 等
+│                                 # ReaderPane、MarkdownView、MermaidDiagram、ExportView、
+│                                 # Modal、SpecFormDialog、ModelConfigDialog、ConfirmDialog、Toast 等
 └── tests/
     ├── shared/                   # prompt / providers
     ├── main/                     # store / specScanner / secretStore / sse / llmClient / 服务
@@ -308,17 +322,19 @@ export ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-b
 
 ## 验证记录
 
-在本次交付环境中实际执行并通过：
+PDF 导出功能交付实际执行并通过：
 
 - `npm run typecheck`：通过
-- `npm test`：10 个测试文件、86 个用例全部通过
+- `npm test`：11 个测试文件、101 个用例全部通过（含 `tests/main/pdfExportService.test.ts` 的 15 个用例）
 - `npm run build`：构建成功
-- `npm run test:e2e`：9 步 E2E 冒烟测试全部通过（真实 Electron 窗口 + 本地 Mock SSE 服务）
-- `npm run dist:mac`：成功生成 arm64 与 x64 的 `.dmg` / `.zip` 产物；已实际启动打包后的 arm64 应用校验页面渲染与生产 CSP，控制台无报错；DMG 可正常挂载
+- `npm run test:e2e`：全部步骤通过（真实 Electron 窗口 + 本地 Mock SSE 服务），包含 2.1 导出当前 Spec 文档为 PDF 与 5.1 导出当前智能解读为 PDF，并校验原始 Spec 目录快照未变化、主窗口与隐藏导出窗口控制台无报错
+- `npm run dist:mac`：上一轮交付已验证通过（生成 arm64 与 x64 的 `.dmg` / `.zip` 产物，并校验打包后的 arm64 应用页面渲染与生产 CSP、DMG 可正常挂载）；本次未改动打包配置，未重新执行
 - 未使用真实大模型 API Key 进行联调（E2E 使用本地 Mock 服务），Provider 真实服务连通性请以「测试连接」结果为准
 
 ## 相关文档
 
 - 设计文档：`docs/plans/2026-12-18-openspec-reader-design.md`
 - 实施计划：`docs/plans/2026-12-18-openspec-reader.md`
+- PDF 导出设计文档：`docs/plans/2026-12-18-pdf-export-design.md`
+- PDF 导出实施计划：`docs/plans/2026-12-18-pdf-export.md`
 - 协作者与智能体规范：`AGENTS.md`

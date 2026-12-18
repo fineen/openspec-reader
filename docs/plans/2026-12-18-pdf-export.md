@@ -1355,3 +1355,11 @@ git commit -m "docs: 补充 PDF 导出说明与安全例外"
 - 导出不会向任何 Spec 目录写入；目标位于 Spec 目录内时明确拒绝。
 - 单活动导出守卫、取消静默、错误 Toast、临时文件清理均生效。
 - `npm run typecheck`、`npm test`、`npm run build`、`npm run test:e2e` 全部通过。
+
+---
+
+## 执行结果
+
+- Task 1～6 已按计划完成并分步提交（共享契约与 preload API、`pdfExportService` 及其 15 个单测、主进程隐藏窗口与 IPC 接线、导出视图与打印样式、阅读区导出按钮、E2E 扩展）。
+- 最终验证：`npm run typecheck` 通过；`npm test` 11 个测试文件 / 101 个用例全部通过；`npm run build` 构建成功；`npm run test:e2e` 全部步骤通过（含 2.1 导出 Spec 文档、5.1 导出智能解读），耗时约 14 秒。
+- 本次未改动打包配置，未重新执行 `npm run dist:mac`。

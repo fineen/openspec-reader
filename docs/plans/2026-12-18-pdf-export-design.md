@@ -31,10 +31,10 @@
   1. 渲染进程调用 `window.api.pdf.export(target)`，仅传递目标标识：Spec 文件为 `{ kind: 'specFile', specId, relativePath }`，解读为 `{ kind: 'interpretation', interpretationId }`。
   2. 主进程校验参数并解析内容，随后弹出系统保存面板（`dialog.showSaveDialog`，默认目录 `app.getPath('downloads')`，过滤器仅 `pdf`）。
   3. 用户取消：静默返回 `{ canceled: true }`，不提示、不报错。
-  4. 用户确认：按钮切换为「正在导出…」并禁用；同一时间仅允许一个导出任务。
+  4. 用户确认后进入导出中状态：按钮切换为「正在导出…」并禁用（保存面板为系统模态，点击后即进入导出中状态）；同一时间仅允许一个导出任务。
   5. 成功：Toast 提示「PDF 已导出到 `<filePath>`」；失败：按 `IpcResult.error.message` 通过 Toast 展示。
 - **默认文件名**（对非法字符 `/ \ : * ? " < > |` 与控制字符清洗，替换为 `-`，去除首尾空白与结尾的 `.`）：
-  - Spec 文件：`<Spec 标题>-<relativePath 将 / 替换为 ->.pdf`，例如 `阅读器-specs-auth-spec.pdf`。
+  - Spec 文件：`<Spec 标题>-<relativePath 将 / 替换为 ->.pdf`（保留原 `.md` 后缀后追加 `.pdf`），例如 `阅读器-specs-auth-spec.md.pdf`。
   - 智能解读：`<Spec 标题>-智能解读-<YYYYMMDD-HHmm>.pdf`（时间来自记录的 `createdAt`）。
 - 导出过程中用户仍可切换阅读内容；导出任务以点击时的目标快照为准，完成后按钮恢复可用。
 
@@ -61,7 +61,7 @@
 
 新增 `src/main/services/pdfExportService.ts`，禁止 import `electron`，全部外部能力通过参数注入，可在 Vitest（node 环境）独立测试：
 
-- 依赖注入：`store`、`readSpecFile`、`chooseSavePath(defaultFileName): Promise<string | null>`、`renderPdf(task): Promise<Buffer>`、`writeFile(path, data)`（默认实现使用 `node:fs/promises`）。
+- 依赖注入：`store`、`readSpecFile`、`chooseSavePath(defaultFileName): Promise<string | null>`、`renderPdf(task): Promise<Buffer>`、`writePdfFile(filePath, data)` / `renamePdfFile(from, to)`（默认实现使用 `node:fs/promises` 的 `writeFile` / `rename`）与 `generateTempSuffix()`（默认 `randomUUID`，用于同目录临时文件名）。
 - 职责：
   - 目标解析：Spec 文件通过 `store.getSpec(specId)` + `readSpecFile(spec.directory, relativePath)` 读取；解读通过 `store.getInterpretation(interpretationId)` 读取记录与正文，并用 `store.getSpec(record.specId)` 获取 Spec 标题（缺失时回退 `未知 Spec`）。
   - 生成导出任务 `PdfExportTask`（正文、类型、Spec 标题、页眉文本、默认文件名）。
@@ -72,7 +72,7 @@
 
 ### 3.2 隐藏窗口复用渲染组件
 
-- 隐藏窗口加载与主窗口相同的 renderer 入口，通过 `location.hash`（`#export?token=<token>`）切换到导出视图 `src/renderer/src/ExportView.tsx`；主应用 `App` 不挂载，导出视图不包含侧栏、栏头等界面元素。
+- 隐藏窗口加载与主窗口相同的 renderer 入口，通过 `location.hash`（`#export?token=<token>`）切换到导出视图 `src/renderer/src/components/ExportView.tsx`；主应用 `App` 不挂载，导出视图不包含侧栏、栏头等界面元素。
 - 导出视图：
   1. 通过 `window.api.pdf.getTask(token)` 获取任务；失败时在页面内展示错误状态。
   2. 使用与阅读区相同的 `MarkdownView`（`react-markdown` + `remark-gfm` + `rehype-highlight`）与 `MermaidDiagram` 渲染正文，沿用 `styles.css` 与 `highlight.js` 主题；`MarkdownView` 不启用 `rehype-raw`。

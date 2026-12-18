@@ -47,12 +47,13 @@ src/
 │       ├── sse.ts
 │       ├── llmClient.ts
 │       ├── modelService.ts
-│       └── interpretationService.ts
+│       ├── interpretationService.ts
+│       └── pdfExportService.ts  # PDF 导出任务解析、路径校验、原子写入与页眉页脚模板
 ├── preload/index.ts        # contextBridge.exposeInMainWorld('api', ...)
 └── renderer/
     └── src/
         ├── App.tsx         # 状态编排与三栏布局
-        ├── components/     # 各面板、弹窗、阅读区、Toast、图标
+        ├── components/     # 各面板、弹窗、阅读区、导出视图（ExportView.tsx）、Toast、图标
         ├── lib/format.ts   # 时间/大小等格式化
         └── assets/logo.svg # 与 build/icon.svg 同步
 tests/
@@ -119,6 +120,7 @@ type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: ErrorCod
 2. **所有写操作只发生在 `userData` 下**
    - 应用数据统一位于 `app.getPath('userData')/data/`（测试可通过 `OPENSPEC_READER_USER_DATA` 覆盖）。
    - 禁止在项目目录、Spec 目录或系统其他位置落盘用户数据；JSON 写入必须使用原子替换（临时文件 + rename）。
+   - **唯一例外（PDF 导出）**：用户通过系统保存面板明确选择的 PDF 导出路径允许写入；主进程必须校验并拒绝写入任何已登记 Spec 目录及其子目录，且写入采用目标同目录临时文件 + rename，失败时清理临时文件。其余所有写操作仍只发生在 `userData` 下。
 
 3. **API Key 安全**
    - 禁止把明文 API Key 或 `apiKeyEncrypted` 返回给渲染进程；对外只暴露 `PublicModelConfig`（含 `hasApiKey: boolean`）。

@@ -27,6 +27,8 @@ interface ReaderPaneProps {
   exporting: boolean
   canSplit: boolean
   canClose: boolean
+  selected: boolean
+  onSelect: () => void
   onSplit: () => void
   onClose: () => void
   onExportPdf: () => void
@@ -140,7 +142,13 @@ function ClosePaneButton({
   )
 }
 
-function PaneEmptyPlaceholder({ pane }: { pane: PaneId }): React.JSX.Element {
+function PaneEmptyPlaceholder({
+  pane,
+  selected
+}: {
+  pane: PaneId
+  selected: boolean
+}): React.JSX.Element {
   return (
     <div
       data-testid={pane === 'right' ? 'reader-right-empty' : 'reader-left-empty'}
@@ -148,12 +156,12 @@ function PaneEmptyPlaceholder({ pane }: { pane: PaneId }): React.JSX.Element {
     >
       <ColumnsIcon className="h-7 w-7 text-slate-300" />
       <p className="mt-3 text-[13px] font-medium text-slate-600">
-        {pane === 'right' ? '从左侧选择文件或解读记录' : '此栏暂无文档'}
+        {selected ? '当前已选中此栏' : pane === 'right' ? '点击此栏后打开文档' : '此栏暂无文档'}
       </p>
       <p className="mt-1 max-w-[260px] text-xs leading-5 text-slate-400">
-        {pane === 'right'
-          ? '点击中栏文件、历史解读或「智能解读」，即可在此栏与左侧内容并排对比。'
-          : '可点击右上角关闭此栏，回到单栏阅读。'}
+        {selected
+          ? '点击文件、历史解读、实时条目或「智能解读」将在此栏打开。'
+          : '点击此栏选中后，新打开的内容会显示在这里。'}
       </p>
     </div>
   )
@@ -286,6 +294,8 @@ export function ReaderPane({
   exporting,
   canSplit,
   canClose,
+  selected,
+  onSelect,
   onSplit,
   onClose,
   onExportPdf
@@ -300,6 +310,7 @@ export function ReaderPane({
   return (
     <section
       data-testid={`reader-pane-${pane}`}
+      data-selected={selected ? 'true' : 'false'}
       aria-label={
         pane === 'left' && !canClose
           ? '阅读区'
@@ -307,7 +318,12 @@ export function ReaderPane({
             ? '左侧阅读区'
             : '右侧阅读区'
       }
-      className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#f8fafc]"
+      onPointerDown={(event) => {
+        if (event.button === 0) onSelect()
+      }}
+      className={`relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#f8fafc] ${
+        selected ? 'shadow-[inset_0_0_0_2px_var(--color-indigo-500)]' : ''
+      }`}
     >
       <MetaBar
         pane={pane}
@@ -327,7 +343,7 @@ export function ReaderPane({
       >
         {view.kind === 'empty' ? (
           canClose ? (
-            <PaneEmptyPlaceholder pane={pane} />
+            <PaneEmptyPlaceholder pane={pane} selected={selected} />
           ) : (
             <EmptyReader />
           )

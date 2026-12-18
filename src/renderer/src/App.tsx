@@ -40,6 +40,7 @@ import {
   getPaneView,
   replaceLiveViewsWithRecord,
   replaceViewEverywhere,
+  selectPane,
   setPaneView,
   splitReader,
   targetPane,
@@ -141,10 +142,6 @@ export default function App(): React.JSX.Element {
     right: false
   })
   const exportingPanesRef = useRef<Record<PaneId, boolean>>({ left: false, right: false })
-  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
-  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
-  const selectedRecordIdRef = useRef<string | null>(null)
-  selectedRecordIdRef.current = selectedRecordId
 
   const [generations, setGenerations] = useState<Record<string, ActiveGeneration>>({})
   const generationsRef = useRef<Record<string, ActiveGeneration>>({})
@@ -354,10 +351,6 @@ export default function App(): React.JSX.Element {
     delete nextGenerations[specId]
     applyGenerations(nextGenerations)
 
-    const stateBefore = readerRef.current
-    const activePane = targetPane(stateBefore)
-    const activeView = getPaneView(stateBefore, activePane)
-    const activeWasLiveForSpec = activeView.kind === 'live' && activeView.specId === specId
     const isSelected = specId === selectedSpecIdRef.current
 
     if (isSelected) {
@@ -365,10 +358,6 @@ export default function App(): React.JSX.Element {
     }
     updateReader((state) => replaceLiveViewsWithRecord(state, specId, event.record, event.content))
     if (isSelected) {
-      if (activeWasLiveForSpec) {
-        setSelectedFilePath(null)
-        setSelectedRecordId(event.record.id)
-      }
       showToast('success', '智能解读已生成，解读记录已保存到本地')
       return
     }
@@ -394,17 +383,9 @@ export default function App(): React.JSX.Element {
     delete nextGenerations[specId]
     applyGenerations(nextGenerations)
 
-    const stateBefore = readerRef.current
-    const activePane = targetPane(stateBefore)
-    const activeView = getPaneView(stateBefore, activePane)
-    const activeWasLiveForSpec = activeView.kind === 'live' && activeView.specId === specId
     updateReader((state) => clearLiveViewsForSpec(state, specId))
 
     if (specId === selectedSpecIdRef.current) {
-      if (activeWasLiveForSpec) {
-        setSelectedFilePath(null)
-        setSelectedRecordId(null)
-      }
       if (event.cancelled) {
         showToast('info', '已停止生成，本次内容未保存')
       } else {
@@ -454,14 +435,11 @@ export default function App(): React.JSX.Element {
         loading: true
       }
       updateReader((state) => setPaneView(state, targetPane(state), pendingView))
-      setSelectedFilePath(file.relativePath)
-      setSelectedRecordId(null)
       const result = await window.api.specs.readFile(specId, file.relativePath)
       if (!findViewPane(readerRef.current, pendingView)) return
       if (!result.ok) {
         showToast('error', result.error.message)
         updateReader((state) => replaceViewEverywhere(state, pendingView, { kind: 'empty' }))
-        setSelectedFilePath((prev) => (prev === file.relativePath ? null : prev))
         return
       }
       updateReader((state) =>
@@ -490,14 +468,11 @@ export default function App(): React.JSX.Element {
         loading: true
       }
       updateReader((state) => setPaneView(state, targetPane(state), pendingView))
-      setSelectedFilePath(null)
-      setSelectedRecordId(record.id)
       const result = await window.api.interpretations.get(record.id)
       if (!findViewPane(readerRef.current, pendingView)) return
       if (!result.ok) {
         showToast('error', result.error.message)
         updateReader((state) => replaceViewEverywhere(state, pendingView, { kind: 'empty' }))
-        setSelectedRecordId((prev) => (prev === record.id ? null : prev))
         if (fallbackFile) {
           await openFile(specId, fallbackFile)
           return
@@ -527,8 +502,6 @@ export default function App(): React.JSX.Element {
       const placeholder: ReaderView =
         specId && generationsRef.current[specId] ? { kind: 'live', specId } : { kind: 'empty' }
       updateReader((state) => setPaneView(state, targetPane(state), placeholder))
-      setSelectedFilePath(null)
-      setSelectedRecordId(null)
 
       if (!specId) {
         setFiles([])
@@ -743,8 +716,6 @@ export default function App(): React.JSX.Element {
     const specId = selectedSpecIdRef.current
     if (!specId || !generationsRef.current[specId]) return
     const liveView: ReaderView = { kind: 'live', specId }
-    setSelectedFilePath(null)
-    setSelectedRecordId(null)
     updateReader((state) => setPaneView(state, targetPane(state), liveView))
   }
 
@@ -770,14 +741,7 @@ export default function App(): React.JSX.Element {
       return
     }
     setRecords((prev) => prev.filter((item) => item.id !== target.id))
-    const stateBefore = readerRef.current
-    const activeView = getPaneView(stateBefore, targetPane(stateBefore))
-    const activeWasDeletedRecord =
-      activeView.kind === 'interpretation' && activeView.record.id === target.id
     updateReader((state) => clearPaneViewsForRecord(state, target.id))
-    if (activeWasDeletedRecord || selectedRecordIdRef.current === target.id) {
-      setSelectedRecordId(null)
-    }
     showToast('success', '已删除解读记录及本地解读文件')
   }
 
@@ -797,8 +761,6 @@ export default function App(): React.JSX.Element {
     }
 
     const liveView: ReaderView = { kind: 'live', specId }
-    setSelectedFilePath(null)
-    setSelectedRecordId(null)
     updateReader((state) => setPaneView(state, targetPane(state), liveView))
 
     const pending: ActiveGeneration = {
@@ -905,8 +867,10 @@ export default function App(): React.JSX.Element {
   function handleSplit(): void {
     if (!canSplitReader(readerRef.current)) return
     updateReader((state) => splitReader(state))
-    setSelectedFilePath(null)
-    setSelectedRecordId(null)
+  }
+
+  function handleSelectPane(pane: PaneId): void {
+    updateReader((state) => selectPane(state, pane))
   }
 
   function handleClosePane(pane: PaneId): void {
@@ -918,10 +882,6 @@ export default function App(): React.JSX.Element {
         : { left: exportingPanesRef.current.left, right: false }
     exportingPanesRef.current = nextExporting
     setExportingPanes(nextExporting)
-    if (pane === 'right') {
-      setSelectedFilePath(null)
-      setSelectedRecordId(null)
-    }
   }
 
   /* ---------------- 布局拖拽 ---------------- */
@@ -995,7 +955,11 @@ export default function App(): React.JSX.Element {
 
   /* ---------------- 渲染 ---------------- */
 
-  const activeView = reader.split ? reader.right : reader.left
+  const targetView = getPaneView(reader, targetPane(reader))
+  const selectedFilePath = targetView.kind === 'file' ? targetView.relativePath : null
+  const selectedRecordId =
+    targetView.kind === 'interpretation' ? targetView.record.id : null
+  const liveSelected = targetView.kind === 'live' && targetView.specId === selectedSpecId
   const selectedSpec = specs.find((spec) => spec.id === selectedSpecId) ?? null
   const selectedModel =
     modelState.models.find((item) => item.id === modelState.selectedModelId) ?? null
@@ -1011,7 +975,6 @@ export default function App(): React.JSX.Element {
         ? '请先点击右上角「模型配置」添加并选择一个大模型'
         : null
   const canGenerate = Boolean(selectedSpecId && selectedModel && selectedGeneration === null)
-  const liveSelected = activeView.kind === 'live' && activeView.specId === selectedSpecId
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -1107,6 +1070,8 @@ export default function App(): React.JSX.Element {
             exporting={exportingPanes.left}
             canSplit={canSplitReader(reader)}
             canClose={reader.split}
+            selected={reader.split && reader.activePane === 'left'}
+            onSelect={() => handleSelectPane('left')}
             onSplit={handleSplit}
             onClose={() => handleClosePane('left')}
             onExportPdf={() => void handleExportPdf('left')}
@@ -1130,6 +1095,8 @@ export default function App(): React.JSX.Element {
                 exporting={exportingPanes.right}
                 canSplit={false}
                 canClose
+                selected={reader.split && reader.activePane === 'right'}
+                onSelect={() => handleSelectPane('right')}
                 onSplit={handleSplit}
                 onClose={() => handleClosePane('right')}
                 onExportPdf={() => void handleExportPdf('right')}

@@ -32,8 +32,6 @@ import { clamp, formatDateTime } from './lib/format'
 import {
   canSplitReader,
   clearLiveViewsForSpec,
-  clearPaneViewsForRecord,
-  clearPaneViewsForSpec,
   closePane,
   createReaderState,
   findViewPane,
@@ -48,6 +46,22 @@ import {
   type ReaderState,
   type ReaderView
 } from './lib/readerPanes'
+import {
+  clearRecordViewsInWorkspaces,
+  getWorkspace,
+  hasWorkspace,
+  putWorkspace,
+  removeWorkspace,
+  type WorkspaceMap
+} from './lib/readerWorkspaces'
+import {
+  clearExportToken,
+  hasPaneExport,
+  migrateExportingOnClose,
+  removeSpecExporting,
+  setPaneExportToken,
+  type ExportingBySpec
+} from './lib/exportingPanes'
 
 interface ActiveGeneration {
   requestId: string | null
@@ -137,11 +151,10 @@ export default function App(): React.JSX.Element {
   const [reader, setReader] = useState<ReaderState>(createReaderState)
   const readerRef = useRef<ReaderState>(reader)
   readerRef.current = reader
-  const [exportingPanes, setExportingPanes] = useState<Record<PaneId, boolean>>({
-    left: false,
-    right: false
-  })
-  const exportingPanesRef = useRef<Record<PaneId, boolean>>({ left: false, right: false })
+  const workspacesRef = useRef<WorkspaceMap>({})
+  const [exportingBySpec, setExportingBySpec] = useState<ExportingBySpec>({})
+  const exportingBySpecRef = useRef<ExportingBySpec>(exportingBySpec)
+  const exportTokenSeqRef = useRef(0)
 
   const [generations, setGenerations] = useState<Record<string, ActiveGeneration>>({})
   const generationsRef = useRef<Record<string, ActiveGeneration>>({})
@@ -182,13 +195,41 @@ export default function App(): React.JSX.Element {
     setReader(next)
   }, [])
 
-  const updateReader = useCallback(
-    (updater: (state: ReaderState) => ReaderState): void => {
-      const next = updater(readerRef.current)
-      if (next !== readerRef.current) applyReader(next)
+  const updateSpecWorkspace = useCallback(
+    (specId: string, updater: (state: ReaderState) => ReaderState): boolean => {
+      const map = workspacesRef.current
+      const existing = map[specId]
+      const isActive = selectedSpecIdRef.current === specId
+      const current = existing ?? (isActive ? readerRef.current : null)
+      if (!current) return false
+      const next = updater(current)
+      if (next === current) return false
+      workspacesRef.current = putWorkspace(map, specId, next)
+      if (isActive) applyReader(next)
+      return true
     },
     [applyReader]
   )
+
+  const clearRecordViewsAcrossWorkspaces = useCallback(
+    (recordId: string): void => {
+      const map = workspacesRef.current
+      const next = clearRecordViewsInWorkspaces(map, recordId)
+      if (next === map) return
+      workspacesRef.current = next
+      const activeId = selectedSpecIdRef.current
+      if (activeId && next[activeId] && next[activeId] !== map[activeId]) {
+        applyReader(next[activeId])
+      }
+    },
+    [applyReader]
+  )
+
+  const commitExportingBySpec = useCallback((next: ExportingBySpec): void => {
+    if (next === exportingBySpecRef.current) return
+    exportingBySpecRef.current = next
+    setExportingBySpec(next)
+  }, [])
 
   const applyGenerations = useCallback((next: Record<string, ActiveGeneration>): void => {
     generationsRef.current = next
@@ -237,8 +278,11 @@ export default function App(): React.JSX.Element {
 
   const handleExportPdf = useCallback(
     async (pane: PaneId): Promise<void> => {
-      if (exportingPanesRef.current[pane]) return
-      const view = getPaneView(readerRef.current, pane)
+      const specId = selectedSpecIdRef.current
+      if (!specId) return
+      const workspace = workspacesRef.current[specId] ?? readerRef.current
+      if (hasPaneExport(exportingBySpecRef.current, specId, pane)) return
+      const view = getPaneView(workspace, pane)
       if (view.kind !== 'file' && view.kind !== 'interpretation') return
       if (view.loading) return
 
@@ -249,11 +293,10 @@ export default function App(): React.JSX.Element {
         target = { kind: 'interpretation', interpretationId: view.record.id }
       }
 
-      const setBusy = (busy: boolean): void => {
-        exportingPanesRef.current = { ...exportingPanesRef.current, [pane]: busy }
-        setExportingPanes(exportingPanesRef.current)
-      }
-      setBusy(true)
+      const token = ++exportTokenSeqRef.current
+      commitExportingBySpec(
+        setPaneExportToken(exportingBySpecRef.current, specId, pane, token)
+      )
       try {
         const result = await window.api.pdf.export(target)
         if (!result.ok) {
@@ -265,10 +308,12 @@ export default function App(): React.JSX.Element {
       } catch {
         showToast('error', '导出 PDF 失败，请稍后重试')
       } finally {
-        setBusy(false)
+        commitExportingBySpec(
+          clearExportToken(exportingBySpecRef.current, specId, token)
+        )
       }
     },
-    [showToast]
+    [commitExportingBySpec, showToast]
   )
 
   useEffect(
@@ -352,11 +397,12 @@ export default function App(): React.JSX.Element {
     applyGenerations(nextGenerations)
 
     const isSelected = specId === selectedSpecIdRef.current
-
     if (isSelected) {
       setRecords((prev) => [event.record, ...prev.filter((item) => item.id !== event.record.id)])
     }
-    updateReader((state) => replaceLiveViewsWithRecord(state, specId, event.record, event.content))
+    updateSpecWorkspace(specId, (state) =>
+      replaceLiveViewsWithRecord(state, specId, event.record, event.content)
+    )
     if (isSelected) {
       showToast('success', '智能解读已生成，解读记录已保存到本地')
       return
@@ -383,7 +429,7 @@ export default function App(): React.JSX.Element {
     delete nextGenerations[specId]
     applyGenerations(nextGenerations)
 
-    updateReader((state) => clearLiveViewsForSpec(state, specId))
+    updateSpecWorkspace(specId, (state) => clearLiveViewsForSpec(state, specId))
 
     if (specId === selectedSpecIdRef.current) {
       if (event.cancelled) {
@@ -426,7 +472,7 @@ export default function App(): React.JSX.Element {
   /* ---------------- Spec 与文件 ---------------- */
 
   const openFile = useCallback(
-    async (specId: string, file: SpecFile): Promise<void> => {
+    async (specId: string, file: SpecFile, pane: PaneId): Promise<void> => {
       const pendingView: ReaderView = {
         kind: 'file',
         specId,
@@ -434,15 +480,21 @@ export default function App(): React.JSX.Element {
         content: '',
         loading: true
       }
-      updateReader((state) => setPaneView(state, targetPane(state), pendingView))
+      const applied = updateSpecWorkspace(specId, (state) =>
+        setPaneView(state, pane, pendingView)
+      )
+      if (!applied) return
       const result = await window.api.specs.readFile(specId, file.relativePath)
-      if (!findViewPane(readerRef.current, pendingView)) return
+      const workspace = workspacesRef.current[specId]
+      if (!workspace || findViewPane(workspace, pendingView) === null) return
       if (!result.ok) {
         showToast('error', result.error.message)
-        updateReader((state) => replaceViewEverywhere(state, pendingView, { kind: 'empty' }))
+        updateSpecWorkspace(specId, (state) =>
+          replaceViewEverywhere(state, pendingView, { kind: 'empty' })
+        )
         return
       }
-      updateReader((state) =>
+      updateSpecWorkspace(specId, (state) =>
         replaceViewEverywhere(state, pendingView, {
           kind: 'file',
           specId,
@@ -452,13 +504,14 @@ export default function App(): React.JSX.Element {
         })
       )
     },
-    [showToast, updateReader]
+    [showToast, updateSpecWorkspace]
   )
 
   const openRecord = useCallback(
     async (
       specId: string,
       record: InterpretationRecord,
+      pane: PaneId,
       fallbackFile?: SpecFile | null
     ): Promise<void> => {
       const pendingView: ReaderView = {
@@ -467,21 +520,27 @@ export default function App(): React.JSX.Element {
         content: '',
         loading: true
       }
-      updateReader((state) => setPaneView(state, targetPane(state), pendingView))
+      const applied = updateSpecWorkspace(specId, (state) =>
+        setPaneView(state, pane, pendingView)
+      )
+      if (!applied) return
       const result = await window.api.interpretations.get(record.id)
-      if (!findViewPane(readerRef.current, pendingView)) return
+      const workspace = workspacesRef.current[specId]
+      if (!workspace || findViewPane(workspace, pendingView) === null) return
       if (!result.ok) {
         showToast('error', result.error.message)
-        updateReader((state) => replaceViewEverywhere(state, pendingView, { kind: 'empty' }))
+        updateSpecWorkspace(specId, (state) =>
+          replaceViewEverywhere(state, pendingView, { kind: 'empty' })
+        )
         if (fallbackFile) {
-          await openFile(specId, fallbackFile)
+          await openFile(specId, fallbackFile, pane)
           return
         }
         const listResult = await window.api.interpretations.list(specId)
         if (listResult.ok && selectedSpecIdRef.current === specId) setRecords(listResult.data)
         return
       }
-      updateReader((state) =>
+      updateSpecWorkspace(specId, (state) =>
         replaceViewEverywhere(state, pendingView, {
           kind: 'interpretation',
           record: result.data,
@@ -490,20 +549,15 @@ export default function App(): React.JSX.Element {
         })
       )
     },
-    [openFile, showToast, updateReader]
+    [openFile, showToast, updateSpecWorkspace]
   )
 
   const loadSpecContent = useCallback(
     async (specId: string | null): Promise<void> => {
       const seq = ++loadSeqRef.current
-      const startState = readerRef.current
-      const startSplit = startState.split
-      const startPane = targetPane(startState)
-      const placeholder: ReaderView =
-        specId && generationsRef.current[specId] ? { kind: 'live', specId } : { kind: 'empty' }
-      updateReader((state) => setPaneView(state, targetPane(state), placeholder))
 
       if (!specId) {
+        applyReader(createReaderState())
         setFiles([])
         setFilesError(null)
         setFilesLoading(false)
@@ -511,6 +565,9 @@ export default function App(): React.JSX.Element {
         setRecordsLoading(false)
         return
       }
+
+      const existing = getWorkspace(workspacesRef.current, specId)
+      applyReader(existing ?? createReaderState())
 
       setFilesLoading(true)
       setFilesError(null)
@@ -541,15 +598,7 @@ export default function App(): React.JSX.Element {
       }
       setRecordsLoading(false)
 
-      const stateNow = readerRef.current
-      if (
-        seq !== loadSeqRef.current ||
-        selectedSpecIdRef.current !== specId ||
-        stateNow.split !== startSplit ||
-        getPaneView(stateNow, startPane) !== placeholder
-      ) {
-        return
-      }
+      if (hasWorkspace(workspacesRef.current, specId)) return
 
       const target = resolveAutoOpenTarget({
         generating: Boolean(generationsRef.current[specId]),
@@ -557,15 +606,18 @@ export default function App(): React.JSX.Element {
         files: nextFiles
       })
       if (target === 'live') {
-        const liveView: ReaderView = { kind: 'live', specId }
-        updateReader((state) => replaceViewEverywhere(state, placeholder, liveView))
+        updateSpecWorkspace(specId, (state) =>
+          setPaneView(state, 'left', { kind: 'live', specId })
+        )
       } else if (target === 'latest-record') {
-        void openRecord(specId, nextRecords[0], nextFiles[0] ?? null)
+        void openRecord(specId, nextRecords[0], 'left', nextFiles[0] ?? null)
       } else if (target === 'first-file') {
-        void openFile(specId, nextFiles[0])
+        void openFile(specId, nextFiles[0], 'left')
+      } else {
+        updateSpecWorkspace(specId, () => createReaderState())
       }
     },
-    [openFile, openRecord, showToast, updateReader]
+    [applyReader, openFile, openRecord, showToast, updateSpecWorkspace]
   )
 
   useEffect(() => {
@@ -631,13 +683,16 @@ export default function App(): React.JSX.Element {
   function handleSelectFile(file: SpecFile): void {
     const specId = selectedSpecIdRef.current
     if (!specId) return
-    void openFile(specId, file)
+    const workspace = workspacesRef.current[specId] ?? readerRef.current
+    void openFile(specId, file, targetPane(workspace))
   }
 
   async function handleSpecSaved(saved: Spec, mode: 'add' | 'edit'): Promise<void> {
     setSpecDialog(null)
     await refreshSpecs()
     clearSpecUnread(saved.id)
+    workspacesRef.current = removeWorkspace(workspacesRef.current, saved.id)
+    commitExportingBySpec(removeSpecExporting(exportingBySpecRef.current, saved.id))
     setSelectedSpecId(saved.id)
     selectedSpecIdRef.current = saved.id
     await loadSpecContent(saved.id)
@@ -667,7 +722,8 @@ export default function App(): React.JSX.Element {
       showToast('error', result.error.message)
       return
     }
-    updateReader((state) => clearPaneViewsForSpec(state, target.id))
+    workspacesRef.current = removeWorkspace(workspacesRef.current, target.id)
+    commitExportingBySpec(removeSpecExporting(exportingBySpecRef.current, target.id))
     clearSpecUnread(target.id)
     const remaining = await refreshSpecs()
     if (selectedSpecIdRef.current === target.id) {
@@ -716,13 +772,16 @@ export default function App(): React.JSX.Element {
     const specId = selectedSpecIdRef.current
     if (!specId || !generationsRef.current[specId]) return
     const liveView: ReaderView = { kind: 'live', specId }
-    updateReader((state) => setPaneView(state, targetPane(state), liveView))
+    updateSpecWorkspace(specId, (state) =>
+      setPaneView(state, targetPane(state), liveView)
+    )
   }
 
   async function handleSelectRecord(record: InterpretationRecord): Promise<void> {
     const specId = selectedSpecIdRef.current
     if (!specId) return
-    await openRecord(specId, record)
+    const workspace = workspacesRef.current[specId] ?? readerRef.current
+    await openRecord(specId, record, targetPane(workspace))
   }
 
   function handleRequestDeleteRecord(record: InterpretationRecord): void {
@@ -741,7 +800,7 @@ export default function App(): React.JSX.Element {
       return
     }
     setRecords((prev) => prev.filter((item) => item.id !== target.id))
-    updateReader((state) => clearPaneViewsForRecord(state, target.id))
+    clearRecordViewsAcrossWorkspaces(target.id)
     showToast('success', '已删除解读记录及本地解读文件')
   }
 
@@ -761,7 +820,10 @@ export default function App(): React.JSX.Element {
     }
 
     const liveView: ReaderView = { kind: 'live', specId }
-    updateReader((state) => setPaneView(state, targetPane(state), liveView))
+    const applied = updateSpecWorkspace(specId, (state) =>
+      setPaneView(state, targetPane(state), liveView)
+    )
+    if (!applied) return
 
     const pending: ActiveGeneration = {
       requestId: null,
@@ -788,7 +850,9 @@ export default function App(): React.JSX.Element {
         const next = { ...generationsRef.current }
         delete next[specId]
         applyGenerations(next)
-        updateReader((state) => replaceViewEverywhere(state, liveView, { kind: 'empty' }))
+        updateSpecWorkspace(specId, (state) =>
+          replaceViewEverywhere(state, liveView, { kind: 'empty' })
+        )
       }
       showToast('error', result.error.message)
       return
@@ -864,24 +928,27 @@ export default function App(): React.JSX.Element {
 
   /* ---------------- 阅读区拆分 ---------------- */
 
-  function handleSplit(): void {
-    if (!canSplitReader(readerRef.current)) return
-    updateReader((state) => splitReader(state))
+  function handleSelectPane(pane: PaneId): void {
+    const specId = selectedSpecIdRef.current
+    if (!specId) return
+    updateSpecWorkspace(specId, (state) => selectPane(state, pane))
   }
 
-  function handleSelectPane(pane: PaneId): void {
-    updateReader((state) => selectPane(state, pane))
+  function handleSplit(): void {
+    const specId = selectedSpecIdRef.current
+    if (!specId) return
+    updateSpecWorkspace(specId, (state) => splitReader(state))
   }
 
   function handleClosePane(pane: PaneId): void {
-    if (!readerRef.current.split) return
-    updateReader((state) => closePane(state, pane))
-    const nextExporting: Record<PaneId, boolean> =
-      pane === 'left'
-        ? { left: exportingPanesRef.current.right, right: false }
-        : { left: exportingPanesRef.current.left, right: false }
-    exportingPanesRef.current = nextExporting
-    setExportingPanes(nextExporting)
+    const specId = selectedSpecIdRef.current
+    if (!specId) return
+    const workspace = workspacesRef.current[specId] ?? readerRef.current
+    if (!workspace.split) return
+    if (!updateSpecWorkspace(specId, (state) => closePane(state, pane))) return
+    commitExportingBySpec(
+      migrateExportingOnClose(exportingBySpecRef.current, specId, pane)
+    )
   }
 
   /* ---------------- 布局拖拽 ---------------- */
@@ -965,6 +1032,12 @@ export default function App(): React.JSX.Element {
       ? targetView.record.id
       : null
   const liveSelected = targetView.kind === 'live' && targetView.specId === selectedSpecId
+  const exportingLeft = selectedSpecId
+    ? hasPaneExport(exportingBySpec, selectedSpecId, 'left')
+    : false
+  const exportingRight = selectedSpecId
+    ? hasPaneExport(exportingBySpec, selectedSpecId, 'right')
+    : false
   const selectedSpec = specs.find((spec) => spec.id === selectedSpecId) ?? null
   const selectedModel =
     modelState.models.find((item) => item.id === modelState.selectedModelId) ?? null
@@ -1072,7 +1145,7 @@ export default function App(): React.JSX.Element {
                   }
                 : null
             }
-            exporting={exportingPanes.left}
+            exporting={exportingLeft}
             canSplit={canSplitReader(reader)}
             canClose={reader.split}
             selected={reader.split && reader.activePane === 'left'}
@@ -1097,7 +1170,7 @@ export default function App(): React.JSX.Element {
                       }
                     : null
                 }
-                exporting={exportingPanes.right}
+                exporting={exportingRight}
                 canSplit={false}
                 canClose
                 selected={reader.split && reader.activePane === 'right'}

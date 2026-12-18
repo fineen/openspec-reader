@@ -20,6 +20,7 @@ import { ConfirmDialog } from './components/ConfirmDialog'
 import { FilesPanel } from './components/FilesPanel'
 import { InterpretationsPanel } from './components/InterpretationsPanel'
 import { ModelConfigDialog } from './components/ModelConfigDialog'
+import { PromptConfigDialog } from './components/PromptConfigDialog'
 import { ReaderPane, type ReaderView } from './components/ReaderPane'
 import { ResizeHandle } from './components/ResizeHandle'
 import { SpecFormDialog } from './components/SpecFormDialog'
@@ -132,6 +133,7 @@ export default function App(): React.JSX.Element {
     { mode: 'add' } | { mode: 'edit'; spec: Spec } | null
   >(null)
   const [modelDialogOpen, setModelDialogOpen] = useState(false)
+  const [promptDialogOpen, setPromptDialogOpen] = useState(false)
   const [specDeleteTarget, setSpecDeleteTarget] = useState<Spec | null>(null)
   const [deleteRelated, setDeleteRelated] = useState(true)
   const [recordDeleteTarget, setRecordDeleteTarget] = useState<InterpretationRecord | null>(null)
@@ -934,6 +936,7 @@ export default function App(): React.JSX.Element {
         modelSwitching={modelSwitching}
         onSelectModel={(id) => void handleSelectModel(id)}
         onOpenModelConfig={() => setModelDialogOpen(true)}
+        onOpenPromptConfig={() => setPromptDialogOpen(true)}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -1029,6 +1032,13 @@ export default function App(): React.JSX.Element {
         <ModelConfigDialog
           onClose={() => setModelDialogOpen(false)}
           onChanged={handleModelsChanged}
+          onNotify={showToast}
+        />
+      ) : null}
+
+      {promptDialogOpen ? (
+        <PromptConfigDialog
+          onClose={() => setPromptDialogOpen(false)}
           onNotify={showToast}
         />
       ) : null}

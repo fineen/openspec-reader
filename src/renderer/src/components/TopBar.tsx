@@ -1,6 +1,6 @@
 import type { PublicModelConfig } from '@shared/types'
 import logoUrl from '../assets/logo.svg'
-import { ChevronDownIcon, SlidersIcon } from './icons'
+import { ChevronDownIcon, FileTextIcon, SlidersIcon } from './icons'
 
 interface TopBarProps {
   models: PublicModelConfig[]
@@ -8,6 +8,7 @@ interface TopBarProps {
   modelSwitching: boolean
   onSelectModel: (id: string) => void
   onOpenModelConfig: () => void
+  onOpenPromptConfig: () => void
 }
 
 export function TopBar({
@@ -15,7 +16,8 @@ export function TopBar({
   selectedModelId,
   modelSwitching,
   onSelectModel,
-  onOpenModelConfig
+  onOpenModelConfig,
+  onOpenPromptConfig
 }: TopBarProps): React.JSX.Element {
   return (
     <header className="titlebar flex h-[52px] shrink-0 items-center gap-3 border-b border-slate-200 bg-white pr-4 pl-[86px]">
@@ -68,6 +70,15 @@ export function TopBar({
         >
           <SlidersIcon className="h-3.5 w-3.5" />
           模型配置
+        </button>
+        <button
+          type="button"
+          data-testid="open-prompt-config"
+          className="btn-secondary h-8 gap-1.5 px-3 text-[13px]"
+          onClick={onOpenPromptConfig}
+        >
+          <FileTextIcon className="h-3.5 w-3.5" />
+          提示词配置
         </button>
       </div>
     </header>

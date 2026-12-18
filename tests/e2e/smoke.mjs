@@ -73,6 +73,8 @@ flowchart TD
 let delayMs = 40
 let generationCallCount = 0
 const requests = []
+const SLOW_SPEC_MARKER = 'SLOW_SPEC_MARKER'
+const SLOW_CHUNK_DELAY_MS = 500
 
 function delay(ms) {
   return new Promise((resolveTimer) => setTimeout(resolveTimer, ms))
@@ -116,6 +118,8 @@ const server = createServer((req, res) => {
 
     generationCallCount += 1
     const parts = splitForStreaming(MOCK_REPORT, 120)
+    const userPrompt = typeof body.messages?.[1]?.content === 'string' ? body.messages[1].content : ''
+    const chunkDelay = userPrompt.includes(SLOW_SPEC_MARKER) ? SLOW_CHUNK_DELAY_MS : delayMs
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -128,7 +132,7 @@ const server = createServer((req, res) => {
           res.write(
             `data: ${JSON.stringify({ choices: [{ delta: { content: part } }] })}\n\n`
           )
-          await delay(delayMs)
+          await delay(chunkDelay)
         }
         if (!res.destroyed && !res.writableEnded) {
           res.write('data: [DONE]\n\n')
@@ -147,16 +151,23 @@ const mockBaseUrl = `http://127.0.0.1:${server.address().port}`
 const tempRoot = mkdtempSync(join(tmpdir(), 'openspec-reader-e2e-'))
 const userDataDir = join(tempRoot, 'user-data')
 const specDir = join(tempRoot, 'changes', 'access-control')
+const secondSpecDir = join(tempRoot, 'changes', 'notification')
+const emptySpecDir = join(tempRoot, 'changes', 'empty-spec')
 const dataDir = join(userDataDir, 'data')
 const mdFilesDir = join(dataDir, 'interpretations', 'files')
 const exportDir = join(tempRoot, 'exports')
 
-function writeSpecFile(relativePath, content) {
-  const full = join(specDir, relativePath)
+function writeSpecFileIn(dir, relativePath, content) {
+  const full = join(dir, relativePath)
   mkdirSync(dirname(full), { recursive: true })
   writeFileSync(full, content, 'utf8')
 }
 
+function writeSpecFile(relativePath, content) {
+  writeSpecFileIn(specDir, relativePath, content)
+}
+
+mkdirSync(emptySpecDir, { recursive: true })
 writeSpecFile(
   'proposal.md',
   '# Proposal: 访问控制升级\n\n## Why\n\n订单与资料接口需要统一的登录校验。\n'
@@ -170,8 +181,18 @@ writeSpecFile(
   '# Design\n\n在网关层统一做登录与角色校验，避免每个接口重复实现。\n'
 )
 writeSpecFile('tasks.md', '# Tasks\n\n- [x] 网关登录校验\n- [ ] 前端 401 处理\n')
+writeSpecFileIn(
+  secondSpecDir,
+  'a.md',
+  `# 通知中心说明\n\n${SLOW_SPEC_MARKER} 通知推送从轮询升级为事件驱动。\n`
+)
+writeSpecFileIn(
+  secondSpecDir,
+  'specs/notify/spec.md',
+  '# Notify 规范\n\nWHEN event arrives THEN send push notification.\n'
+)
 
-function snapshotSpecDir() {
+function snapshotDir(dir) {
   const result = {}
   const walk = (current, prefix) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
@@ -181,11 +202,13 @@ function snapshotSpecDir() {
       else result[rel] = readFileSync(full, 'utf8')
     }
   }
-  walk(specDir, '')
+  walk(dir, '')
   return result
 }
 
-const specSnapshotBefore = snapshotSpecDir()
+const specSnapshotBefore = snapshotDir(specDir)
+const secondSpecSnapshotBefore = snapshotDir(secondSpecDir)
+const emptySpecSnapshotBefore = snapshotDir(emptySpecDir)
 
 function readJson(file) {
   return JSON.parse(readFileSync(file, 'utf8'))
@@ -231,6 +254,38 @@ async function waitForToastIncludes(text, timeoutMs = 20_000) {
       ),
     text,
     { timeout: timeoutMs }
+  )
+}
+
+async function clearToasts() {
+  const closers = await page.$$('button[aria-label="关闭提示"]')
+  for (const closer of closers) {
+    await closer.click().catch(() => undefined)
+  }
+  await page.waitForFunction(
+    () => document.querySelectorAll('button[aria-label="关闭提示"]').length === 0
+  )
+}
+
+async function specIdByTitle(title) {
+  return page.$$eval(
+    '[data-testid="spec-item"]',
+    (items, target) => {
+      const found = items.find((item) => item.textContent?.includes(target))
+      return found?.getAttribute('data-spec-id') ?? null
+    },
+    title
+  )
+}
+
+async function selectSpecByTitle(title) {
+  await page.locator('[data-testid="spec-item"]', { hasText: title }).click()
+  await page.waitForFunction(
+    (target) =>
+      Array.from(document.querySelectorAll('[data-testid="spec-item"]')).some(
+        (item) => item.getAttribute('aria-current') === 'true' && item.textContent?.includes(target)
+      ),
+    title
   )
 }
 
@@ -310,6 +365,13 @@ try {
     'specs/access-control/spec.md',
     'tasks.md'
   ])
+  await page.waitForSelector('[data-testid="reader-content"]')
+  assert.equal(
+    (await page.textContent('[data-testid="reader-file-path"]'))?.trim(),
+    'design.md',
+    '添加 Spec 后应自动打开排序第一个的 Spec 文件'
+  )
+  assert.match((await page.textContent('[data-testid="reader-content"]')) ?? '', /Design/)
 
   console.log('2. 预览嵌套目录的 Markdown 原文')
   await page.click('[data-testid="file-item"][data-relative-path="specs/access-control/spec.md"]')
@@ -529,10 +591,192 @@ try {
     [firstRecordId]
   )
   await page.waitForSelector('text=欢迎使用 OpenSpec智能解读')
-
-  console.log('9. 校验原始 Spec 目录未被修改、控制台无报错')
   assert.equal(await page.$('[data-testid="export-pdf-button"]'), null)
-  assert.deepEqual(snapshotSpecDir(), specSnapshotBefore)
+
+  console.log('9. 多 Spec：自动打开、并发生成与独立停止、未读标记')
+  const specTitleA = '访问控制改造'
+  const specTitleB = '通知中心改造'
+  const specTitleEmpty = '空 Spec 目录'
+
+  console.log('9.1 无解读且无文件：保持欢迎空状态')
+  await page.click('[data-testid="add-spec"]')
+  await page.fill('[data-testid="spec-title-input"]', specTitleEmpty)
+  await page.fill('[data-testid="spec-directory-input"]', emptySpecDir)
+  await page.click('[data-testid="spec-save-button"]')
+  await page.waitForFunction(
+    (title) =>
+      Array.from(document.querySelectorAll('[data-testid="spec-item"]')).some(
+        (item) =>
+          item.getAttribute('aria-current') === 'true' && item.textContent?.includes(title)
+      ),
+    specTitleEmpty
+  )
+  await page.waitForSelector('text=没有找到 Markdown 文件')
+  await page.waitForSelector('text=还没有解读记录')
+  assert.equal(await page.$('[data-testid="reader-content"]'), null)
+  assert.equal(await page.$('[data-testid="live-item"]'), null)
+  assert.equal(await page.$('[data-testid="stop-button"]'), null)
+
+  console.log('9.2 有文件无解读自动打开第一个文件；切回有解读 Spec 自动打开最新解读')
+  await page.click('[data-testid="add-spec"]')
+  await page.fill('[data-testid="spec-title-input"]', specTitleB)
+  await page.fill('[data-testid="spec-directory-input"]', secondSpecDir)
+  await page.click('[data-testid="spec-save-button"]')
+  await page.waitForFunction(
+    (title) =>
+      Array.from(document.querySelectorAll('[data-testid="spec-item"]')).some(
+        (item) =>
+          item.getAttribute('aria-current') === 'true' && item.textContent?.includes(title)
+      ),
+    specTitleB
+  )
+  await page.waitForFunction(
+    () => document.querySelectorAll('[data-testid="file-item"]').length === 2
+  )
+  await page.waitForSelector('[data-testid="reader-content"]')
+  assert.equal((await page.textContent('[data-testid="reader-file-path"]'))?.trim(), 'a.md')
+  assert.match((await page.textContent('[data-testid="reader-content"]')) ?? '', /通知中心说明/)
+  assert.equal(await page.$$eval('[data-testid="history-item"]', (items) => items.length), 0)
+  await selectSpecByTitle(specTitleA)
+  await page.waitForSelector('[data-testid="reader-model-name"]')
+  await page.waitForSelector('[data-testid="reader-content"]')
+  assert.equal(await page.$('[data-testid="reader-file-path"]'), null)
+  assert.equal((await page.textContent('[data-testid="reader-model-name"]'))?.trim(), 'Mock 主力')
+  assert.match(
+    (await page.textContent('[data-testid="reader-created-at"]'))?.trim() ?? '',
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
+  )
+  assert.match((await page.textContent('[data-testid="reader-content"]')) ?? '', /OpenSpec 智能解读/)
+  assert.equal(await page.$$eval('[data-testid="history-item"]', (items) => items.length), 1)
+  assert.ok(await page.$('[data-testid="export-pdf-button"]'), '自动打开解读后应可导出 PDF')
+
+  console.log('9.3 并发生成、切回生成中 Spec 看实时内容、独立停止')
+  await clearToasts()
+  await selectSpecByTitle(specTitleB)
+  await page.waitForSelector('[data-testid="file-item"]')
+  assert.equal(await page.isDisabled('[data-testid="generate-button"]'), false)
+  assert.equal(await page.$('[data-testid="stop-button"]'), null)
+  await page.click('[data-testid="generate-button"]')
+  await page.waitForSelector('[data-testid="stop-button"]', { timeout: 5000 })
+  assert.equal(await page.isDisabled('[data-testid="generate-button"]'), true)
+  assert.equal(await page.$$eval('[data-testid="history-item"]', (items) => items.length), 0)
+
+  await selectSpecByTitle(specTitleA)
+  await page.waitForSelector('[data-testid="reader-model-name"]')
+  await page.waitForFunction(() => !document.querySelector('[data-testid="stop-button"]'))
+  assert.equal(await page.isDisabled('[data-testid="generate-button"]'), false)
+  assert.equal(await page.$('[data-testid="live-item"]'), null)
+
+  delayMs = 60
+  await page.click('[data-testid="generate-button"]')
+  await page.waitForSelector('[data-testid="stop-button"]', { timeout: 5000 })
+  assert.equal(await page.isDisabled('[data-testid="generate-button"]'), true)
+  await page.waitForFunction(
+    () => document.querySelectorAll('[data-testid="history-item"]').length === 2,
+    undefined,
+    { timeout: 15_000 }
+  )
+  await page.waitForFunction(() => !document.querySelector('[data-testid="stop-button"]'))
+  await page.waitForSelector('[data-testid="reader-model-name"]')
+  assert.equal(await page.isDisabled('[data-testid="generate-button"]'), false)
+  assert.equal(readJson(join(dataDir, 'interpretations', 'index.json')).length, 2)
+
+  await selectSpecByTitle(specTitleB)
+  await page.waitForSelector('[data-testid="live-content"]')
+  await page.waitForSelector('[data-testid="stop-button"]')
+  await page.waitForFunction(
+    () => (document.querySelector('[data-testid="live-content"]')?.textContent ?? '').trim().length > 0
+  )
+  assert.match((await page.locator('main').textContent()) ?? '', /正在生成智能解读/)
+  assert.ok(await page.$('[data-testid="live-item"]'))
+
+  await page.click('[data-testid="stop-button"]')
+  await page.waitForFunction(() => !document.querySelector('[data-testid="stop-button"]'), undefined, {
+    timeout: 10_000
+  })
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll('[role="status"]')).some((node) =>
+        node.textContent?.includes('已停止生成')
+      ),
+    undefined,
+    { timeout: 5000 }
+  )
+  await page.waitForSelector('text=欢迎使用 OpenSpec智能解读')
+  await page.waitForFunction(() => !document.querySelector('[data-testid="live-item"]'))
+  const secondSpecId = await specIdByTitle(specTitleB)
+  assert.ok(secondSpecId)
+  const indexAfterStop = readJson(join(dataDir, 'interpretations', 'index.json'))
+  assert.equal(indexAfterStop.length, 2)
+  assert.equal(indexAfterStop.filter((record) => record.specId === secondSpecId).length, 0)
+  assert.equal(readdirSync(mdFilesDir).filter((name) => name.endsWith('.md')).length, 2)
+
+  console.log('9.4 后台完成仅标未读；选中后清除未读并自动打开最新解读')
+  await selectSpecByTitle(specTitleA)
+  await page.waitForSelector('[data-testid="reader-model-name"]')
+  await selectSpecByTitle(specTitleB)
+  await page.waitForFunction(
+    () => document.querySelector('[data-testid="reader-file-path"]')?.textContent?.trim() === 'a.md'
+  )
+  await clearToasts()
+  await page.click('[data-testid="generate-button"]')
+  await page.waitForSelector('[data-testid="stop-button"]', { timeout: 5000 })
+  await selectSpecByTitle(specTitleA)
+  await page.waitForSelector('[data-testid="reader-model-name"]')
+  await page.waitForFunction(
+    (specId) =>
+      Boolean(
+        document.querySelector(
+          `[data-testid="spec-item"][data-spec-id="${specId}"] [data-testid="spec-unread-dot"]`
+        )
+      ),
+    secondSpecId,
+    { timeout: 15_000 }
+  )
+  assert.equal(await page.$('[data-testid="reader-file-path"]'), null)
+  assert.equal((await page.textContent('[data-testid="reader-model-name"]'))?.trim(), 'Mock 主力')
+  assert.equal(await page.$$eval('[data-testid="history-item"]', (items) => items.length), 2)
+  const backgroundToasts = await page.$$eval('[role="status"]', (nodes) =>
+    nodes.map((node) => node.textContent ?? '')
+  )
+  assert.equal(
+    backgroundToasts.some((text) => text.includes('智能解读已生成')),
+    false,
+    '后台 Spec 生成成功不应弹出成功 Toast'
+  )
+  const indexAfterBackground = readJson(join(dataDir, 'interpretations', 'index.json'))
+  assert.equal(indexAfterBackground.length, 3)
+  const secondRecord = indexAfterBackground.find((record) => record.specId === secondSpecId)
+  assert.ok(secondRecord, '后台生成应保存解读记录')
+  assert.equal(readdirSync(mdFilesDir).filter((name) => name.endsWith('.md')).length, 3)
+
+  await selectSpecByTitle(specTitleB)
+  await page.waitForFunction(
+    (specId) =>
+      !document.querySelector(
+        `[data-testid="spec-item"][data-spec-id="${specId}"] [data-testid="spec-unread-dot"]`
+      ),
+    secondSpecId
+  )
+  await page.waitForSelector('[data-testid="reader-model-name"]')
+  await page.waitForSelector('[data-testid="reader-content"]')
+  assert.equal((await page.textContent('[data-testid="reader-model-name"]'))?.trim(), 'Mock 主力')
+  assert.match(
+    (await page.textContent('[data-testid="reader-created-at"]'))?.trim() ?? '',
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
+  )
+  assert.match((await page.textContent('[data-testid="reader-content"]')) ?? '', /OpenSpec 智能解读/)
+  assert.equal(await page.$$eval('[data-testid="history-item"]', (items) => items.length), 1)
+  const onlyHistoryId = await page.getAttribute('[data-testid="history-item"]', 'data-record-id')
+  assert.equal(onlyHistoryId, secondRecord.id)
+  assert.ok(await page.$('[data-testid="export-pdf-button"]'))
+  assert.equal(await page.$('[data-testid="stop-button"]'), null)
+  assert.equal(await page.isDisabled('[data-testid="generate-button"]'), false)
+
+  console.log('10. 校验原始 Spec 目录未被修改、控制台无报错')
+  assert.deepEqual(snapshotDir(specDir), specSnapshotBefore)
+  assert.deepEqual(snapshotDir(secondSpecDir), secondSpecSnapshotBefore)
+  assert.deepEqual(snapshotDir(emptySpecDir), emptySpecSnapshotBefore)
   assert.deepEqual(consoleErrors, [])
 
   console.log('E2E smoke test passed.')

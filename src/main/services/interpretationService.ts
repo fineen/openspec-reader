@@ -7,7 +7,11 @@ import type {
   StartInterpretationInput,
   StartInterpretationResult
 } from '@shared/types'
-import { buildChatMessages, type PromptFile } from '@shared/prompt'
+import {
+  buildChatMessages,
+  type PromptFile,
+  type ResolvedPrompt
+} from '@shared/prompt'
 import { AppErrorException, toAppError } from './errors'
 import type { StreamChatOptions, StreamChatResult } from './llmClient'
 import type { ResolvedModel } from './modelService'
@@ -23,6 +27,7 @@ export interface InterpretationEmitter {
 export interface InterpretationServiceDeps {
   store: DataStore
   resolveModel: (id: string) => Promise<ResolvedModel>
+  resolvePrompt: () => ResolvedPrompt
   streamChat: (options: StreamChatOptions) => Promise<StreamChatResult>
   emit: InterpretationEmitter
   now?: () => Date
@@ -87,8 +92,10 @@ export function createInterpretationService(
     let model: ResolvedModel
     let files: Awaited<ReturnType<typeof scanSpecDirectory>>
     let loadedFiles: PromptFile[]
+    let prompt: ResolvedPrompt
 
     try {
+      prompt = deps.resolvePrompt()
       model = await deps.resolveModel(input.modelConfigId)
       if (controller.signal.aborted) {
         throw new AppErrorException('CANCELLED', '已停止生成')
@@ -113,7 +120,7 @@ export function createInterpretationService(
       throw error
     }
 
-    const messages = buildChatMessages(spec.directory, loadedFiles)
+    const messages = buildChatMessages(spec.directory, loadedFiles, prompt.content)
 
     const run = async (): Promise<void> => {
       try {

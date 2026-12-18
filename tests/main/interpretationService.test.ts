@@ -10,6 +10,11 @@ import {
 import type { StreamChatOptions, StreamChatResult } from '@main/services/llmClient'
 import type { ResolvedModel } from '@main/services/modelService'
 import { createStore, type DataStore } from '@main/services/store'
+import {
+  BUILT_IN_PROMPT_ID,
+  BUILT_IN_PROMPT_TITLE,
+  SYSTEM_PROMPT
+} from '@shared/prompt'
 import type {
   InterpretationChunkEvent,
   InterpretationDoneEvent,
@@ -63,6 +68,11 @@ function makeService(
       return new Date(base + step * 1000)
     },
     generateId: () => `gen-${++serviceId}`,
+    resolvePrompt: () => ({
+      id: BUILT_IN_PROMPT_ID,
+      title: BUILT_IN_PROMPT_TITLE,
+      content: SYSTEM_PROMPT
+    }),
     ...overrides
   })
 }
@@ -179,6 +189,78 @@ describe('智能解读服务', () => {
     const list = store.listInterpretations(specId)
     expect(list).toHaveLength(1)
     expect(store.getInterpretation(done.record.id)?.content).toBe('## 标题\n正文内容')
+  })
+
+  it('生成时使用 resolvePrompt 返回的系统提示词', async () => {
+    const specId = setupSpec()
+    const service = makeService(async () => ({ content: '自定义提示词解读结果' }), {
+      resolvePrompt: () => ({
+        id: 'custom-1',
+        title: '自定义提示词',
+        content: '我的系统提示词'
+      })
+    })
+
+    await service.start({ specId, modelConfigId: 'model-1' })
+    await waitFor(() => dones.length === 1)
+    expect(captured).toHaveLength(1)
+    expect(captured[0].messages[0]).toEqual({ role: 'system', content: '我的系统提示词' })
+    expect(captured[0].messages[1].content).toContain('proposal.md')
+  })
+
+  it('生成开始后切换提示词不影响已发起请求的快照', async () => {
+    const specA = setupSpec()
+    const secondDir = join(root, 'spec-2')
+    const specB = setupSpec(
+      { 'other.md': '# 另一个 Spec 的内容' },
+      { dir: secondDir, title: '第二个 Spec' }
+    )
+    let promptContent = '提示词 A'
+    const pending: Array<{
+      options: StreamChatOptions
+      resolve: (result: StreamChatResult) => void
+    }> = []
+    const service = makeService(
+      (options) =>
+        new Promise<StreamChatResult>((resolve) => {
+          pending.push({ options, resolve })
+        }),
+      {
+        resolvePrompt: () => ({ id: 'custom-1', title: '自定义', content: promptContent })
+      }
+    )
+
+    await service.start({ specId: specA, modelConfigId: 'model-1' })
+    await waitFor(() => pending.length === 1)
+    promptContent = '提示词 B'
+    await service.start({ specId: specB, modelConfigId: 'model-1' })
+    await waitFor(() => pending.length === 2)
+
+    expect(pending[0].options.messages[0].content).toBe('提示词 A')
+    expect(pending[1].options.messages[0].content).toBe('提示词 B')
+    pending[0].resolve({ content: 'A 结果' })
+    pending[1].resolve({ content: 'B 结果' })
+    await waitFor(() => dones.length === 2)
+  })
+
+  it('解析提示词失败时 start 拒绝并释放活动状态', async () => {
+    const specId = setupSpec()
+    let shouldFail = true
+    const service = makeService(async () => ({ content: 'ok' }), {
+      resolvePrompt: () => {
+        if (shouldFail) throw new AppErrorException('STORAGE', '读取提示词失败')
+        return { id: BUILT_IN_PROMPT_ID, title: BUILT_IN_PROMPT_TITLE, content: SYSTEM_PROMPT }
+      }
+    })
+
+    await expect(service.start({ specId, modelConfigId: 'model-1' })).rejects.toMatchObject({
+      code: 'STORAGE',
+      message: '读取提示词失败'
+    })
+    shouldFail = false
+    await service.start({ specId, modelConfigId: 'model-1' })
+    await waitFor(() => dones.length === 1)
+    expect(store.listInterpretations(specId)).toHaveLength(1)
   })
 
   it('再次生成会创建新记录且不覆盖旧记录', async () => {

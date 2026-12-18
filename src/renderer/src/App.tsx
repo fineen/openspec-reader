@@ -956,9 +956,14 @@ export default function App(): React.JSX.Element {
   /* ---------------- 渲染 ---------------- */
 
   const targetView = getPaneView(reader, targetPane(reader))
-  const selectedFilePath = targetView.kind === 'file' ? targetView.relativePath : null
+  const selectedFilePath =
+    targetView.kind === 'file' && targetView.specId === selectedSpecId
+      ? targetView.relativePath
+      : null
   const selectedRecordId =
-    targetView.kind === 'interpretation' ? targetView.record.id : null
+    targetView.kind === 'interpretation' && targetView.record.specId === selectedSpecId
+      ? targetView.record.id
+      : null
   const liveSelected = targetView.kind === 'live' && targetView.specId === selectedSpecId
   const selectedSpec = specs.find((spec) => spec.id === selectedSpecId) ?? null
   const selectedModel =

@@ -321,10 +321,15 @@ export function ReaderPane({
       onPointerDown={(event) => {
         if (event.button === 0) onSelect()
       }}
-      className={`relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#f8fafc] ${
-        selected ? 'shadow-[inset_0_0_0_2px_var(--color-indigo-500)]' : ''
-      }`}
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#f8fafc]"
     >
+      {selected ? (
+        <div
+          aria-hidden="true"
+          data-testid={`reader-pane-${pane}-selection-ring`}
+          className="pointer-events-none absolute inset-0 z-20 shadow-[inset_0_0_0_2px_var(--color-indigo-500)]"
+        />
+      ) : null}
       <MetaBar
         pane={pane}
         view={view}
